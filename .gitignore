@@ -9,3 +9,5 @@ save_data*.json
 xcuserdata/
 *.xcuserstate
 DerivedData/
+unity/obj/
+unity/bin/

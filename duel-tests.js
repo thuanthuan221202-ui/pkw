@@ -12,6 +12,16 @@
     try{d.restore(raw.slice(0,60))}catch(_){refused=true}
     check(refused,'broken save');
     const pair=d.hint(s);
+    const call=(...args)=>JSON.parse(PukiwoCore.unity.run(...args));
+    check(call('resume','not-json').error==='BAD_SAVE','bridge rejects broken state');
+    check(call('start','',99).error==='BAD_MODE','mode');
+    check(call('swap',raw,0,1,99).error==='STALE_ROUND','stale');
+    const tip=call('hint',raw,0,0,0);
+    check(tip.ok && tip.hint.length===2 && tip.board.tiles.length===64,'bridge hint');
+    const played=call('swap',raw,...tip.hint,0);
+    check(played.ok && played.events[0].eye>0 && played.events[0].tiles.length===64,'bridge eye');
+    const replay=call('resume',played.checkpoint);
+    check(replay.ok && replay.round===1 && replay.board.boss.hp===played.board.boss.hp,'bridge save');
     const locked=JSON.parse(raw);
     locked.locks[pair[0]>>3][pair[0]%8]=1;
     check(!d.step(locked,...pair),'lock');

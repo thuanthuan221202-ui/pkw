@@ -2,6 +2,12 @@
 
 **Long Huyết** là trận đấu thử độc lập giữa Xích Long và Lord. Bàn 8×8, tính điểm theo viên, chọn nước đi và kỹ năng dùng các phần logic từ server PC. Chỉ số, cấu hình thẻ, lượt đấu và giao diện là mẫu riêng. Bản này chưa tích hợp client Unity, save PC, toàn bộ server hoặc IPA cài lên điện thoại. Không đưa IPA gốc, tài khoản, chứng chỉ hay save cá nhân lên GitHub.
 
+## Dành cho dự án Unity có mã nguồn
+
+Xem [hướng dẫn tích hợp](unity/README.md). Chạy `python3 package.py` để tạo `build/Unity-iOS-Bridge.zip`. Bản thử chỉ cung cấp các hàm bắt đầu, tiếp tục, gợi ý và đổi ô. Bộ điều khiển của dự án gốc phải gọi các hàm này và hiển thị kết quả. GitHub Actions kiểm tra lời gọi C# qua JavaScriptCore trên macOS bằng .NET 8, biên dịch C cho iOS và thử ứng dụng WebKit riêng trên trình giả lập. Các bài thử đó không chạy Unity IL2CPP.
+
+Các lượt đẩy có nhãn `[unity-bridge]` chỉ kiểm tra cầu nối và thư viện. Gói kết quả của các lượt này không có ứng dụng WebKit và báo cáo máy ảo. Chạy thủ công để thử thêm ứng dụng WebKit.
+
 ## Chơi thử
 
 Chạy `python3 package.py` ở gốc kho rồi mở `build/LongHuyet.html` trong trình duyệt. Kéo hoặc chạm hai ô liền nhau. Tiến độ lưu tại trình duyệt nếu cho phép lưu dữ liệu cục bộ. Mở đúng tệp, đường dẫn và trình duyệt cũ để tiếp tục. Bản iOS lưu sau mỗi lượt vào Application Support bằng cách ghi nguyên tử, tách biệt với ứng dụng chính. Dữ liệu mẫu chỉ gồm trận đang chơi và số lần thắng theo độ khó.
