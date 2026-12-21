@@ -12,7 +12,8 @@ Mở `Practice.xcodeproj` sau khi tạo HTML để chạy trong iPhone Simulator
 
 1. Đặt nội dung thư mục này ở gốc kho, gồm cả `.github/workflows/ios-core.yml`. Đưa workflow lên nhánh mặc định. Chỉ đưa lên kho những mã nguồn được phép chia sẻ.
 2. Để chạy thủ công, trong Actions chọn **Pukiwo Offline Core** rồi **Run workflow**. Tác vụ cũng chạy khi đẩy lên nhánh mặc định với tiêu đề commit bắt đầu bằng `[ios-bootstrap]` và có thay đổi tệp workflow hoặc `build.sh`. Runner macOS có thể tiêu hao hạn mức GitHub Actions.
-3. Khi thành công, tải **PKCore-iOS16.1-arm64**. Gói kết quả chứa `LongHuyet.html`, `Practice-simulator.zip` cho trình giả lập, `libPKCore.a`, `PKCore.h` và thông tin bản build trong `target.txt`. Thời hạn lưu là ba ngày.
+3. Khi thành công, tải **PKCore-iOS16.1-arm64**. Gói kết quả chứa `LongHuyet.html`, `Practice-simulator.zip` cho trình giả lập, `libPKCore.a`, `PKCore.h`, thông tin bản build trong `target.txt` và kết quả chạy thử trong `simulator-check.json`. Thời hạn lưu là ba ngày.
+4. Bài thử trên GitHub tạo máy ảo iPhone 13 Pro, chọn một nước đi qua giao diện, đợi ghi tệp, đóng hẳn rồi mở lại để chơi lượt thứ hai. Phiên bản hệ điều hành của máy ảo được ghi trong báo cáo và có thể cao hơn mức tối thiểu 16.1.
 
 ## Phạm vi kiểm thử
 

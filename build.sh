@@ -24,3 +24,6 @@ test -x "$app/Practice"
 cmp build/LongHuyet.html "$app/LongHuyet.html"
 test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = "16.1"
 ditto -c -k --keepParent "$app" build/Practice-simulator.zip
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  python3 simulator_test.py "$app"
+fi

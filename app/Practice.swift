@@ -80,4 +80,23 @@ final class DuelController: UIViewController, WKNavigationDelegate {
                         action.request.url?.standardizedFileURL == localPage?.standardizedFileURL ? .allow : .cancel)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadView() }
+
+    #if targetEnvironment(simulator)
+    // Only CI launches the simulator with this flag. Each launch plays one
+    // valid turn using the same controls as a tap and posts to the native store.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard ProcessInfo.processInfo.arguments.contains("--practice-smoke") else { return }
+        webView.evaluateJavaScript("""
+            (function(){
+              if (document.querySelectorAll('.gem').length !== 64) throw Error('grid');
+              document.getElementById('hint').click();
+              const pair = [...document.querySelectorAll('.suggest')];
+              if (pair.length !== 2) throw Error('hint');
+              pair.forEach(cell => cell.click());
+            })()
+        """) { _, error in
+            if let error = error { print("Practice smoke test failed", error) }
+        }
+    }
+    #endif
 }
