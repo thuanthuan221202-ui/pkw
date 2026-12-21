@@ -6,7 +6,8 @@ import json
 root = Path(__file__).resolve().parent
 out = root / "build"
 out.mkdir(exist_ok=True)
-modules = {"island":"island_pet151.cjs","content":"content151.cjs","skills":"pet_skills.js"}
+modules = {"island":"island_pet151.cjs","content":"content151.cjs","skills":"pet_skills.js",
+           "turn":"turn.cjs","duel":"duel.cjs"}
 src = ["(function(){'use strict';const api = Object.create(null);"]
 for key, name in modules.items():
     raw = (root / "logic" / name).read_text(encoding="utf-8-sig")
@@ -14,9 +15,14 @@ for key, name in modules.items():
     src += ["api." + key + "=(function(module){", raw,
             "return module.exports;})({exports:{}});"]
 src += ["globalThis.PukiwoCore = Object.freeze(api);", "})();"]
-test = (root / "tests.js").read_text(encoding="utf8")
+test = (root / "tests.js").read_text(encoding="utf8") + ";\n" + (root / "duel-tests.js").read_text(encoding="utf8")
 for name, code in [("logic", "\n".join(src)), ("tests", test)]:
     (out / (name + ".js")).write_bytes(code.encode())
     data = code.encode() + b"\0"
     rows = [",".join(map(str,data[i:i+24])) for i in range(0,len(data),24)]
     (out / (name + ".inc")).write_text(",\n".join(rows),encoding="ascii")
+
+ui = (root / "app/duel.html").read_text(encoding="utf8")
+scripts = "\n".join(src)
+assert "</script" not in scripts.lower() and ui.count("/* CORE */") == 1
+(out / "LongHuyet.html").write_bytes(ui.replace("/* CORE */",scripts).encode())

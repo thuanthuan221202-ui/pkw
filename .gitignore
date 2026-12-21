@@ -6,3 +6,6 @@ build/
 save_data*.json
 .env*
 *.zip
+xcuserdata/
+*.xcuserstate
+DerivedData/

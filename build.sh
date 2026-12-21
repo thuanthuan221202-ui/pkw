@@ -16,3 +16,11 @@ xcrun --sdk iphoneos clang -isysroot "$sdk" -target arm64-apple-ios16.1 -Ibuild 
 xcrun otool -l build/ios-link-check > build/target.txt
 grep -E 'minos[[:space:]]+16[.]1([.]0)?[[:space:]]*$' build/target.txt
 cp PKCore.h build/
+plutil -lint Practice.xcodeproj/project.pbxproj
+xcodebuild -project Practice.xcodeproj -target Practice -configuration Debug -sdk iphonesimulator \
+  SYMROOT="$PWD/build/products" OBJROOT="$PWD/build/obj" build
+app="$PWD/build/products/Debug-iphonesimulator/Practice.app"
+test -x "$app/Practice"
+cmp build/LongHuyet.html "$app/LongHuyet.html"
+test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = "16.1"
+ditto -c -k --keepParent "$app" build/Practice-simulator.zip

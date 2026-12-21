@@ -10,7 +10,7 @@ on:
           - macos-15
           - macos-15-intel
           - macos-26-intel
-        default: macos-26
+        default: macos-15-intel
   push:
     paths:
       - '.github/workflows/ios-core.yml'
@@ -35,5 +35,7 @@ jobs:
             build/libPKCore.a
             build/PKCore.h
             build/target.txt
+            build/LongHuyet.html
+            build/Practice-simulator.zip
           retention-days: 3
           if-no-files-found: error

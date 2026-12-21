@@ -1,0 +1,147 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Long Huyết • Đấu thử</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:radial-gradient(ellipse at 55% 28%,#242343 0,#101226 52%,#080b16 95%);color:#f9f4ff;font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh;min-height:100dvh;display:grid;align-items:center;padding:calc(env(safe-area-inset-top) + 10px) max(12px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 10px) max(12px,env(safe-area-inset-left))}
+main{width:min(100%,450px);margin:auto;display:grid;gap:12px}
+header,footer,.line{display:flex;justify-content:space-between;align-items:center;gap:6px}
+h1{font:700 25px Georgia,serif;letter-spacing:-.6px;margin:2px 0}
+small{font-size:11px;color:#bbb6d4}#round,.kicker{font-size:10px;font-weight:750;letter-spacing:1.8px;color:#dac39b}
+button,select{font:inherit;font-weight:600;color:inherit;border:1px solid #494968;background:#242541;border-radius:12px;padding:0 12px;min-height:42px;touch-action:manipulation;cursor:pointer}
+button:disabled{opacity:.5}
+.fighter{width:48%;background:linear-gradient(120deg,#37233f,#1b1e35);border:1px solid #6d476d;border-radius:15px;padding:10px;font-variant-numeric:tabular-nums}
+.fighter+article{background:linear-gradient(240deg,#183e42,#1b1e35);border-color:#315963}
+.fighter b{font-size:15px}.hp{font-size:15px;font-weight:700}
+.track{height:6px;border-radius:8px;margin:8px 0;background:#090e20;overflow:hidden}
+.bar{background:linear-gradient(90deg,#dc4884,#ff95ab);height:100%;transition:width .28s}
+#them .bar{background:linear-gradient(90deg,#15ab9b,#7af8c4)}
+.rage{color:#ffbf60}.mana{color:#8bdcff}
+#board{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;aspect-ratio:1;touch-action:none;border:1px solid #565370;box-shadow:0 12px 35px #05061560,inset 0 0 0 3px #13162b;background:#090d1c;border-radius:18px;padding:9px;user-select:none;-webkit-user-select:none}
+.gem{min-width:0;min-height:0;padding:0;border-radius:22%;color:white;position:relative;display:grid;place-items:center;background:linear-gradient(145deg,var(--light),var(--dark) 77%);border:1px solid var(--light);box-shadow:inset 0 -3px #0003,inset 0 2px #fff4}
+.gem:before{content:"";position:absolute;inset:7%;clip-path:polygon(18% 0,82% 0,100% 20%,100% 75%,80% 100%,20% 100%,0 80%,0 20%);background:linear-gradient(155deg,#fff3 0 30%,#16092a1f 32% 74%,#fff2 75%)}
+.gem svg{width:70%;height:70%;position:absolute;filter:drop-shadow(0 2px 1px #0005)}
+.chosen,.suggest{outline:2px solid #ffecaa;outline-offset:1px;z-index:1}
+.chosen{transform:scale(1.1)}.suggest{animation:pulse .7s ease-in-out infinite alternate}
+@keyframes pulse{to{filter:brightness(1.5);transform:scale(.87)}}
+#feed{font-size:14px;text-align:center;min-height:38px;display:grid;align-items:center;color:#fcddae;line-height:1.4}
+#progress{font-size:13px;color:#dfd7ff}
+#again{background:#ecd09c;color:#221934;border-color:#f8e4bd}
+#save{display:block;text-align:center;line-height:1.4}
+details{font-size:13px;color:#d2cde7;line-height:1.55}summary{cursor:pointer}
+dialog{background:#17182d;border:1px solid #635575;border-radius:16px;color:#fff;max-width:310px}dialog::backdrop{background:#040411bc}
+@media(max-height:750px){main{gap:7px}.fighter{padding:7px}#board{width:min(100%,52vh);margin:auto}}
+@media(orientation:landscape) and (min-width:650px){main{max-width:900px;width:100%;grid-template-columns:1fr min(85vh,48%);gap:8px 20px}#board{grid-area:1/2/8/3;width:100%}main>*{grid-column:1}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<header><div><span class="kicker">ĐẢO VỆ THẦN · ĐẤU THỬ</span><h1>Long Huyết</h1></div><select id="mode" aria-label="Độ khó"><option value="easy">Dễ</option><option value="normal" selected>Thường</option><option value="hard">Khó</option></select></header>
+<div class="line"><article class="fighter" id="me"></article><article class="fighter" id="them"></article></div>
+<div class="line"><small id="round"></small><span id="progress"></span></div>
+<div id="board" aria-label="Bàn đấu 8 nhân 8"></div>
+<div id="feed" role="status"></div>
+<footer><button id="hint">Gợi ý</button><button id="again">Trận mới</button></footer>
+<details><summary>Luật đấu thử</summary>Đổi chỗ hai ô liền nhau để ghép ít nhất 3 viên. Tim hồi máu, lửa tăng mana, sét tăng nộ, xoáy hút năng lượng, khiên tăng giáp và kiếm gây sát thương. Đủ 100 nộ sẽ cường hóa đòn đánh. Ma Nhãn tự kích hoạt sau lượt hợp lệ nếu boss còn sống. Boss đi ngay sau đó. Thắng 5 trận cùng mức để nhận Lord thử nghiệm 1–3 sao. Chỉ số, quà và tiến độ chỉ dùng trong bản thử.</details>
+<small id="save"></small>
+</main>
+<dialog id="confirm"><p>Bỏ trận đang chơi? Số trận đã thắng vẫn được giữ.</p><div class="line"><button id="cancel">Chơi tiếp</button><button id="restart">Đổi trận</button></div></dialog>
+<script>/* CORE */</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), duel=PukiwoCore.duel;
+const styles=[null,
+ ['Tim','#f47792','#992444','M12 21 3 12C-2 5 6 0 12 7 18 0 26 5 21 12Z'],
+ ['Lửa','#ff9944','#bb380f','M13 1Q15 8 18 10L19 7Q26 20 12 22 1 21 5 9L8 12Q7 7 13 1M12 13Q7 19 12 20 17 19 12 13'],
+ ['Sét','#5fb7ff','#2150c2','M12 2H21L14 10H20L5 23 10 14H4Z'],
+ ['Hút','#c990f7','#6734a4','M22 10C17 -3 0 2 3 15 5 23 19 25 21 14 22 6 9 4 8 12 8 17 15 18 16 12 19 20 6 20 6 13 5 3 17 2 22 10'],
+ ['Khiên','#47dac0','#147272','M12 2 21 6Q21 17 12 22 3 17 3 6ZM12 6V18Q17 14 17 8Z'],
+ ['Kiếm','#fdd573','#a06a13','M21 2 20 9 11 16 14 19 12 21 8 18 4 22 2 20 6 16 3 12 5 10 8 13 15 4Z']];
+const icons=styles.map(x=>x&&'<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff8ec" fill-rule="evenodd" d="'+x[3]+'"/></svg>');
+const cells=Array.from({length:64},(_,i)=>{const b=document.createElement('button');b.className='gem';b.dataset.i=i;$('board').append(b);return b});
+let selected=-1,locked=false,pointer=null,game,saveOK=true;
+const key='duel.practice.1';
+const native=window.webkit?.messageHandlers?.practice;
+function load(){
+ try{const raw=native?window.initialDuel:localStorage.getItem(key);if(raw)return duel.restore(raw)}
+ catch(e){saveOK=false;$('save').textContent='Không đọc được bản lưu. Lượt chơi mới sẽ không ghi đè.'}
+ return duel.start();
+}
+async function persist(){
+ if(!saveOK)return;
+ const text=JSON.stringify(game);
+ try{
+  if(native)await native.postMessage(text);
+  else localStorage.setItem(key,text);
+  $('save').textContent='Đã lưu trên thiết bị · Hồ sơ thử riêng';
+ }catch(e){$('save').textContent='Chưa lưu được. Giữ cửa sổ này mở.'}
+}
+function fighter(id,name,f){
+ $(id).innerHTML='<div class="line"><b>'+name+'</b><small>'+(id==='me'?'Ấn '+(PukiwoCore.skills.getStatus(f,78)?.count||0):'Boss')+'</small></div><div class="track"><div class="bar" style="width:'+(100*f.hp/f.mhp)+'%"></div></div><div class="hp">'+f.hp.toLocaleString('vi-VN')+' <small>/ '+f.mhp.toLocaleString('vi-VN')+'</small></div><div class="line"><small class="mana">MP '+f.mp+'</small><small class="rage">Nộ '+f.ap+'</small></div>';
+}
+function draw(s=game,mark=[]){
+ fighter('me','Xích Long',s.player);fighter('them','Lord',s.boss);
+ $('mode').value=game.mode;
+ $('round').textContent='LƯỢT '+game.round;
+ $('progress').textContent='Thắng '+game.record[game.mode]+' / 5 · Lord '+game.record.star+' ★';
+ cells.forEach((b,i)=>{
+  const n=s.grid[i>>3][i%8],v=styles[n];
+  if(b.dataset.gem!=n){
+   b.dataset.gem=n;b.style.setProperty('--light',v[1]);b.style.setProperty('--dark',v[2]);b.innerHTML=icons[n];
+   b.setAttribute('aria-label',v[0]+', hàng '+(1+(i>>3))+', cột '+(1+i%8));
+  }
+  b.className='gem'+(i===selected?' chosen':mark.includes(i)?' suggest':'');
+ });
+ $('hint').disabled=locked||!!game.result;$('mode').disabled=$('again').disabled=locked;
+ $('again').textContent=game.result?'Chơi tiếp':'Trận mới';
+}
+function summary(){return game.result==='win'?'Chiến thắng! '+(game.record[game.mode]===5?'Đã đạt mốc 5 trận.':''):game.result?'Thua trận. Thử ghép thêm khiên và tim.':'Kéo hai viên cạnh nhau hoặc chạm lần lượt.'}
+function feed(msg){$('feed').textContent=msg}
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function play(i,j){
+ if(locked||game.result)return;
+ selected=-1;
+ const next=duel.step(game,i,j);
+ if(!next){draw();feed('Đổi hai ô liền nhau để ghép từ 3 viên.');return}
+ locked=true;
+ try{
+  game=next.state;
+  const saving=persist();
+  for(const [k,e] of next.events.entries()){
+   draw(e,[e.from,e.to]);
+   const hits=[e.sword?'Kiếm −'+e.sword:'',e.eye?'Ma Nhãn −'+e.eye:'',e.heal?'Hồi +'+e.heal:''].filter(Boolean);
+   feed((k?'Lord':'Xích Long')+' · '+(hits.join(' · ')||'Ghép '+e.counts.reduce((a,b)=>a+b)+' viên'));
+   await wait(k?700:940);
+  }
+  await saving;
+  if(game.result)feed(summary());
+ }finally{locked=false;draw()}
+}
+function pick(i){
+ if(locked||game.result)return;
+ if(selected<0||selected===i){selected=selected===i?-1:i;draw()}else play(selected,i)
+}
+function indexAt(x,y){const b=document.elementFromPoint(x,y)?.closest('.gem');return b?Number(b.dataset.i):-1}
+$('board').onpointerdown=e=>{
+ if(locked||game.result||!e.isPrimary)return;
+ const i=indexAt(e.clientX,e.clientY);
+ if(i<0)return;
+ pointer={i,x:e.clientX,y:e.clientY,id:e.pointerId};$('board').setPointerCapture(e.pointerId)
+};
+$('board').onpointercancel=()=>{pointer=null};
+$('board').onpointerup=e=>{
+ if(!pointer||pointer.id!==e.pointerId)return;
+ const {i,x,y}=pointer;pointer=null;
+ let dx=e.clientX-x,dy=e.clientY-y;
+ if(Math.max(Math.abs(dx),Math.abs(dy))<cells[0].offsetWidth*.42)pick(i);
+ else play(i,i+(Math.abs(dx)>Math.abs(dy)?Math.sign(dx):Math.sign(dy)*8))
+};
+$('board').onclick=e=>{const b=e.target.closest('.gem');if(e.detail===0&&b)pick(Number(b.dataset.i))};
+$('hint').onclick=()=>{selected=-1;draw(game,duel.hint(game));feed('Đổi chỗ hai viên được đánh dấu.')};
+function reset(){game=duel.start($('mode').value,game.record);selected=-1;draw();persist();feed(summary())}
+function ask(){if(game.round&&!game.result)$('confirm').showModal();else reset()}
+$('mode').onchange=ask;$('again').onclick=ask;
+$('restart').onclick=()=>{$('confirm').close();reset()};
+$('cancel').onclick=()=>{$('confirm').close();$('mode').value=game.mode};
+$('confirm').oncancel=()=>{$('mode').value=game.mode};
+game=load();draw();feed(summary());if(saveOK)persist();
+</script></body></html>
