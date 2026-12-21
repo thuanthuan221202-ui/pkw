@@ -1,0 +1,28 @@
+name: Pukiwo Offline Core
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ios-core.yml'
+permissions:
+  contents: read
+jobs:
+  core:
+    if: github.event_name == 'workflow_dispatch' || (github.ref_name == github.event.repository.default_branch && startsWith(github.event.head_commit.message, '[ios-bootstrap]'))
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test logic and build arm64 iOS 16.1 static library
+        run: bash build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PKCore-iOS16.1-arm64
+          path: |
+            build/libPKCore.a
+            build/PKCore.h
+            build/target.txt
+          retention-days: 3
+          if-no-files-found: error

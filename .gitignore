@@ -1,0 +1,8 @@
+build/
+*.ipa
+*.p12
+*.mobileprovision
+*.log
+save_data*.json
+.env*
+*.zip
