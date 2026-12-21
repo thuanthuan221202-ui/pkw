@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/ios-core.yml'
+      - 'build.sh'
 permissions:
   contents: read
 jobs:

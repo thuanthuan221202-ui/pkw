@@ -5,7 +5,7 @@
 ## Chạy GitHub Actions
 
 1. Đặt nội dung thư mục này ở gốc kho, gồm cả `.github/workflows/ios-core.yml`. Đưa workflow lên nhánh mặc định. Chỉ đưa lên kho những mã nguồn được phép chia sẻ.
-2. Lần đẩy đầu tiên có thay đổi tệp workflow và tiêu đề commit bắt đầu bằng `[ios-bootstrap]` sẽ chạy bản thử. Để chạy lại thủ công, trong Actions chọn **Pukiwo Offline Core** rồi **Run workflow**. Runner macOS có thể tiêu hao hạn mức GitHub Actions.
+2. Để chạy thủ công, trong Actions chọn **Pukiwo Offline Core** rồi **Run workflow**. Tác vụ cũng chạy khi đẩy lên nhánh mặc định với tiêu đề commit bắt đầu bằng `[ios-bootstrap]` và có thay đổi tệp workflow hoặc `build.sh`. Runner macOS có thể tiêu hao hạn mức GitHub Actions.
 3. Khi thành công, tải **PKCore-iOS16.1-arm64**. Gói kết quả chứa `libPKCore.a`, `PKCore.h` và thông tin bản build trong `target.txt`. Thời hạn lưu là ba ngày.
 
 ## Phạm vi kiểm thử
