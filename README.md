@@ -12,7 +12,7 @@
 
 - Thử logic bằng `python3 package.py` và `node verify.cjs`. Windows có thể dùng `python` hoặc `py -3` nếu đã cài Python 3.
 - Ba mô-đun trong `logic` là bản chụp mã server 1.51. Các bài thử sử dụng dữ liệu giả và kiểm tra chọn độ khó, mốc quà, sao, chống nhận trùng, ánh xạ kỹ năng Xích Long, nội tại boss, hồi máu, nộ và hệ.
-- Trên macOS, `bash build.sh` chạy tiếp các bài thử bằng JavaScriptCore của máy build, biên dịch thư viện cho iOS 16.1 ARM64 và kiểm tra kiến trúc cùng phiên bản đích. Các bước này chưa chứng minh khả năng chạy trên iPhone thật.
+- Trên macOS, `bash build.sh` chạy tiếp các bài thử bằng JavaScriptCore của máy build, biên dịch thư viện cho iOS 16.1 ARM64, kiểm tra kiến trúc và liên kết chương trình thử với SDK iPhone. Chương trình thử iOS chỉ dùng để kiểm tra liên kết và phiên bản đích. Các bước này chưa chứng minh khả năng chạy trên iPhone thật. Có thể chọn macos-26 hoặc macos-15 khi chạy thủ công.
 - Khi có dự án iOS phù hợp, liên kết thư viện với JavaScriptCore.framework. Tạo một JSGlobalContextRef chuyên dụng, gọi PKInstallCore, kiểm tra ngoại lệ và dùng PukiwoCore.island, PukiwoCore.content và PukiwoCore.skills trên cùng một hàng đợi tuần tự. Giải phóng context khi kết thúc. Cần tích hợp thêm phần điều phối trận, cấu hình, tài nguyên, lưu tiến độ và giao diện.
 
 ## Kết quả kiểm tra IPA do người dùng cung cấp

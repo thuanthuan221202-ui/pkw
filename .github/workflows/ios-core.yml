@@ -1,6 +1,14 @@
 name: Pukiwo Offline Core
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+        default: macos-26
   push:
     paths:
       - '.github/workflows/ios-core.yml'
@@ -10,7 +18,7 @@ permissions:
 jobs:
   core:
     if: github.event_name == 'workflow_dispatch' || (github.ref_name == github.event.repository.default_branch && startsWith(github.event.head_commit.message, '[ios-bootstrap]'))
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
