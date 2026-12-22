@@ -1,0 +1,27 @@
+name: Local Unity host for iOS 16.1
+on:
+  push:
+    branches: [main]
+    paths: ['native151/**', '.github/workflows/native151.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test Apple JavaScriptCore and build iOS host
+        run: bash native151/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LocalUnityHost-arm64
+          path: |
+            build/LocalUnityHost
+            build/SHA256.txt
+            build/target.txt
+          if-no-files-found: error
+          retention-days: 14
