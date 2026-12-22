@@ -80,8 +80,8 @@ static int chooseSweeps(int maximum) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSDictionary *answer=panelCall(request);
         BOOL shouldReload = [answer isKindOfClass:NSDictionary.class] &&
-            [answer[@"body"] isKindOfClass:NSDictionary.class] &&
-            [answer[@"body"][@"reconnect"] boolValue];
+            [answer[@"value"] isKindOfClass:NSDictionary.class] &&
+            [answer[@"value"][@"reconnect"] boolValue];
         dispatch_async(dispatch_get_main_queue(),^{
             reply(answer,answer?nil:@"Không thể đọc hoặc lưu dữ liệu. Hãy mở lại trò chơi.");
             if (shouldReload) {
