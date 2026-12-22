@@ -1,0 +1,42 @@
+name: Publish POKIHIHI build 355
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pokihihi-355.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'thuanthuan221202-ui/pkw' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_REPO: thuanthuan221202-ui/pkw
+    steps:
+      - name: Retrieve the verified packaging script and the ARM64 host
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/contents/release355/build355.py?ref=b517dd9ba5cfeb4643d77408aee98a14782ada0d" --jq '.content' | base64 -d > build355.py
+          echo "78de53788bc36d52a6015f4390a8676c931d45ad1a7e78c6b3319aec663c58f7  build355.py" | sha256sum -c -
+          gh api "repos/$GH_REPO/actions/artifacts/17540729236/zip" > host.zip
+          echo "2cec4e1a15dd317707ad26cf99b80443e55ef931733ec738a7b5e4fb8a191903  host.zip" | sha256sum -c -
+          unzip -p host.zip LocalUnityHost > Host4
+      - name: Reproduce and verify the locally tested package
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' -fsSL --retry 3 "https://github.com/$GH_REPO/releases/download/pokihihi-v3/POKIHIHI.ipa" -o base.ipa
+          python3 -I build355.py base.ipa Host4 POKIHIHI.ipa
+          echo "b139a0d51fa5374e114c104ebc123a6533c477261aee48ac89537c151facb458  POKIHIHI.ipa" | sha256sum -c -
+      - name: Publish the iPhone test package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create pokihihi-v4 POKIHIHI.ipa --prerelease --target "$GITHUB_SHA" --title "POKIHIHI v4 (355)" --notes "Bản thử iOS 16.1 ARM64. Khi không có trận cục bộ để tiếp tục, máy chủ trả phòng sảnh. Cần xác nhận trên iPhone thật. Chỉ dùng thông tin thử. SHA-256 b139a0d51fa5374e114c104ebc123a6533c477261aee48ac89537c151facb458"
