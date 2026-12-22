@@ -270,10 +270,15 @@ static int startUnity(int argc,char **argv) {
     if (!unity) return 5;
     [unity setExecuteHeader:&_mh_execute_header];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        // Connectivity can change while Unity is already in a local game.
+        // Keep the same offline address after a foreground/config refresh.
+        [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event) {
+            if(activeWindow())localGameSettings(framework);
+        }];
         [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *timer) {
             installPanel();
             if(!activeWindow())return;
-            @synchronized(saveURL){ if(current)return; }
             localGameSettings(framework);
         }];
     });
@@ -297,7 +302,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v3 POKIHIHI\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v4 POKIHIHI (355)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);
