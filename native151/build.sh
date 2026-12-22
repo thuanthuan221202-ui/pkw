@@ -4,7 +4,7 @@ mkdir -p build
 common=(-fobjc-arc -fblocks -Os -framework Foundation -framework JavaScriptCore -framework CoreFoundation -lz)
 xcrun --sdk macosx clang -isysroot "$(xcrun --sdk macosx --show-sdk-path)" native151/Host.m "${common[@]}" -o build/test-host
 (cd build && python3 ../native151/smoke.py)
-xcrun --sdk iphoneos clang -target arm64-apple-ios16.1 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" native151/Host.m "${common[@]}" -framework UIKit -Wl,-rpath,@executable_path/Frameworks -o build/LocalUnityHost
+xcrun --sdk iphoneos clang -target arm64-apple-ios16.1 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" native151/Host.m "${common[@]}" -framework UIKit -framework WebKit -Wl,-rpath,@executable_path/Frameworks -o build/LocalUnityHost
 cd build
 xcrun lipo LocalUnityHost -verify_arch arm64
 xcrun vtool -show-build LocalUnityHost | tee target.txt

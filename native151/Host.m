@@ -14,6 +14,7 @@
 static const size_t limit = 5000000;
 static NSURL *saveURL, *diagURL;
 static NSString *engine;
+static JSContext *current;
 static void note(NSString *event) {
     @synchronized (diagURL) {
         NSString *before = [NSString stringWithContentsOfURL:diagURL encoding:NSUTF8StringEncoding error:nil];
@@ -50,21 +51,57 @@ static BOOL sendPacket(int fd, NSData *payload) {
     return sendAll(fd,&flags,1) && sendAll(fd,((uint8_t *)&size)+4-count,count) &&
            sendAll(fd,payload.bytes,payload.length);
 }
-static BOOL callEngine(int fd, JSContext *ctx, NSDictionary *msg, double *due) {
+static NSDictionary *runJS(JSContext *ctx, NSDictionary *msg) {
     NSData *wire = [NSJSONSerialization dataWithJSONObject:msg options:0 error:nil];
     NSString *input = [[NSString alloc] initWithData:wire encoding:NSUTF8StringEncoding];
     JSValue *reply = [ctx[@"pkCall"] callWithArguments:@[input]];
-    if (ctx.exception || !reply.isString) { note(@"JS response failed"); return NO; }
+    if (ctx.exception || !reply.isString) { note(@"JS response failed"); return nil; }
     NSData *json = [[reply toString] dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *result = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
-    if (![result[@"ok"] boolValue]) { note(@"Offline command failed"); return NO; }
-    double d = [result[@"delay"] doubleValue];
-    *due = d < 0 ? -1 : CFAbsoluteTimeGetCurrent() + d/1000.;
+    if (![result[@"ok"] boolValue]) { note(@"Offline command failed"); return nil; }
     NSString *state = result[@"state"];
     if (state.length && ![state writeToURL:saveURL atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
-        note(@"Cannot save. Keeping last good state"); return NO;
+        note(@"Cannot save. Keeping last good state"); return nil;
     }
     if ([result[@"marker"] length]) note(result[@"marker"]);
+    return result;
+}
+static JSContext *openStore(void) {
+    JSContext *ctx=[JSContext new];
+    [ctx evaluateScript:engine];
+    if(ctx.exception || [ctx[@"pkCall"] isUndefined]){note(@"JS engine unavailable");return nil;}
+    NSString *state=@"";
+    if([[NSFileManager defaultManager] fileExistsAtPath:saveURL.path]){
+        state=[NSString stringWithContentsOfURL:saveURL encoding:NSUTF8StringEncoding error:nil];
+        if(!state.length){note(@"Save unreadable");return nil;}
+    }
+    if(!runJS(ctx,@{@"op":@"open",@"state":state,@"nonce":NSUUID.UUID.UUIDString}))return nil;
+    return ctx;
+}
+static NSDictionary *panelCall(NSDictionary *request) {
+    @synchronized(saveURL) {
+        JSContext *ctx=current ?: openStore();
+        if(!ctx)return nil;
+        NSDictionary *response=runJS(ctx,@{@"op":@"panel",@"request":request});
+        return response[@"admin"];
+    }
+}
+#if TARGET_OS_IOS
+#import "Panel.h"
+#import "LocalConfig.h"
+#endif
+static BOOL callEngine(int fd, JSContext *ctx, NSDictionary *msg, double *due) {
+    NSDictionary *result;
+    @synchronized(saveURL) {result=runJS(ctx,msg);}
+#if TARGET_OS_IOS
+    if([result[@"sweep"] intValue]>0){
+        int count=chooseSweeps([result[@"sweep"] intValue]);
+        @synchronized(saveURL){ result=runJS(ctx,@{@"op":@"sweep",@"count":@(count)});}
+    }
+#endif
+    if(!result)return NO;
+    double d = [result[@"delay"] doubleValue];
+    *due = d < 0 ? -1 : CFAbsoluteTimeGetCurrent() + d/1000.;
     for (NSDictionary *entry in result[@"events"]) {
         NSData *packet = [[NSData alloc] initWithBase64EncodedString:entry[@"payload"] options:0];
         if (!sendPacket(fd,packet)) return NO;
@@ -102,16 +139,10 @@ static void serve(int fd) {
     setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&yes,sizeof(yes));
     struct timeval timeout = {10,0};
     setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
-    JSContext *ctx = [[JSContext alloc] init];
-    [ctx evaluateScript:engine];
-    if (ctx.exception || [ctx[@"pkCall"] isUndefined]) { note(@"JS engine unavailable"); return; }
-    NSString *state = @"";
-    if ([[NSFileManager defaultManager] fileExistsAtPath:saveURL.path]) {
-        state = [NSString stringWithContentsOfURL:saveURL encoding:NSUTF8StringEncoding error:nil];
-        if (!state.length) { note(@"Save unreadable"); return; }
-    }
+    JSContext *ctx;
+    @synchronized(saveURL){ctx=openStore();current=ctx;}
+    if(!ctx)return;
     double due = -1;
-    if (!callEngine(fd,ctx,@{@"op":@"open",@"state":state,@"nonce":[NSUUID UUID].UUIDString},&due)) return;
     NSMutableData *pending = [NSMutableData data];
     struct pollfd pollfd = {fd,POLLIN,0};
     uint8_t buf[16384];
@@ -155,6 +186,7 @@ static BOOL listenLocal(uint16_t port) {
             @autoreleasepool {
                 note(@"Connected");
                 @try { serve(fd); } @catch (NSException *ex) { note(@"Local session error"); }
+                @synchronized(saveURL){current=nil;}
                 close(fd);
                 note(@"Disconnected");
             }
@@ -202,6 +234,14 @@ static int startUnity(int argc,char **argv) {
     id<UnityEntry> unity = [(Class<UnityEntry>)entry getInstance];
     if (!unity) return 5;
     [unity setExecuteHeader:&_mh_execute_header];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *timer) {
+            installPanel();
+            if(!activeWindow())return;
+            @synchronized(saveURL){ if(current)return; }
+            localGameSettings(framework);
+        }];
+    });
     note(@"Launching original Unity player");
     [unity runUIApplicationMainWithArgc:argc argv:argv];
     return 0;
@@ -220,12 +260,15 @@ int main(int argc, char **argv) {
         NSURL *script = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
 #endif
         if (!root || !docs || !script) return 6;
-        saveURL = [root URLByAppendingPathComponent:@"local151.json"];
+        saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
         [@"Local session\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
         engine = [NSString stringWithContentsOfURL:script encoding:NSUTF8StringEncoding error:nil];
         if (!engine.length || !listenLocal(19011)) { note(@"Local startup failed"); return 7; }
 #if TARGET_OS_IOS
+        @synchronized(saveURL){
+            if(openStore())note(@"Local profile ready");
+        }
         return startUnity(argc,argv);
 #else
         dispatch_main();
