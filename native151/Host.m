@@ -259,7 +259,7 @@ static int startUnity(int argc,char **argv) {
     [nc addObserverForName:@"FIRAppReadyToConfigureSDKNotification" object:nil queue:nil usingBlock:^(NSNotification *n) {
         if (n.userInfo[@"FIRAppIsDefaultAppKey"] && ![n.userInfo[@"FIRAppIsDefaultAppKey"] boolValue]) return;
         note(@"Firebase initialized");
-        dispatch_async(dispatch_get_main_queue(),^{ loadDefaults(defaults); });
+        loadDefaults(defaults);
     }];
     NSString *path = [app.privateFrameworksPath stringByAppendingPathComponent:@"UnityFramework.framework"];
     NSBundle *framework = [NSBundle bundleWithPath:path];
@@ -271,15 +271,15 @@ static int startUnity(int argc,char **argv) {
     [unity setExecuteHeader:&_mh_execute_header];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         // Connectivity can change while Unity is already in a local game.
-        // Keep the same offline address after a foreground/config refresh.
+        // Keep the same offline address and RemoteConfig defaults after foreground/config refresh.
         [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
              queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event) {
-            if(activeWindow())localGameSettings(framework);
+            if(activeWindow())localGameSettings(framework, defaults);
         }];
         [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *timer) {
             installPanel();
             if(!activeWindow())return;
-            localGameSettings(framework);
+            localGameSettings(framework, defaults);
         }];
     });
     note(@"Launching original Unity player");
@@ -302,7 +302,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v4 POKIHIHI (355)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v5 POKIHIHI (356)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);
