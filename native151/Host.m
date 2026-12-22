@@ -15,6 +15,7 @@ static const size_t limit = 5000000;
 static NSURL *saveURL, *diagURL;
 static NSString *engine;
 static JSContext *current;
+static BOOL localCacheReady;
 static void note(NSString *event) {
     @synchronized (diagURL) {
         NSString *before = [NSString stringWithContentsOfURL:diagURL encoding:NSUTF8StringEncoding error:nil];
@@ -34,13 +35,41 @@ static BOOL sendAll(int fd, const void *data, size_t length) {
     }
     return YES;
 }
+// Match the desktop launcher. Bootstrap only the five versioned game tables.
+// Never reset the player's save, inventory, or unrelated preferences.
+static BOOL prepareTables(NSDictionary *tables, NSURL *docs, NSUserDefaults *prefs) {
+    NSDictionary *keys=@{@"pet":@"pets",@"cam":@"camps",@"avatar":@"avatars",
+                         @"fairyland":@"fairyland",@"linhthu":@"linhthus"};
+    if(![tables isKindOfClass:NSDictionary.class] || tables.count!=keys.count || !docs || !prefs)return NO;
+    for(NSString *key in keys){
+        NSData *data=tables[key];
+        if(![data isKindOfClass:NSData.class] || !data.length)return NO;
+        id obj=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if(!([obj isKindOfClass:NSArray.class] || [obj isKindOfClass:NSDictionary.class]) || ![obj count])return NO;
+    }
+    for(NSString *key in keys){
+        NSURL *file=[docs URLByAppendingPathComponent:[key stringByAppendingString:@"_configs.json"]];
+        NSData *data=tables[key];
+        if(![[NSData dataWithContentsOfURL:file] isEqualToData:data]){
+            if(![data writeToURL:file options:NSDataWritingAtomic error:nil] ||
+               ![[NSData dataWithContentsOfURL:file] isEqualToData:data])return NO;
+        }
+    }
+    for(NSString *key in keys){
+        NSString *setting=[@"poki_reborn_version_" stringByAppendingString:keys[key]];
+        NSInteger version=[key isEqualToString:@"cam"] ? 3800 : 15101;
+        [prefs setInteger:version forKey:setting];
+        if([prefs integerForKey:setting]!=version)return NO;
+    }
+    return YES;
+}
 static BOOL sendPacket(int fd, NSData *payload) {
     if (!payload.length || payload.length > limit) return NO;
     uint8_t flags = 0x80;
     if (payload.length > 1024) {
         uLongf n = compressBound(payload.length);
         NSMutableData *z = [NSMutableData dataWithLength:n];
-        if (compress2(z.mutableBytes,&n,payload.bytes,payload.length,Z_BEST_SPEED) != Z_OK) return NO;
+        if (compress2(z.mutableBytes,&n,payload.bytes,payload.length,Z_DEFAULT_COMPRESSION) != Z_OK) return NO;
         z.length = n;
         payload = z;
         flags |= 0x20;
@@ -48,8 +77,11 @@ static BOOL sendPacket(int fd, NSData *payload) {
     uint32_t size = htonl((uint32_t)payload.length);
     int count = payload.length > 65535 ? 4 : 2;
     if (count == 4) flags |= 8;
-    return sendAll(fd,&flags,1) && sendAll(fd,((uint8_t *)&size)+4-count,count) &&
-           sendAll(fd,payload.bytes,payload.length);
+    NSMutableData *frame=[NSMutableData dataWithCapacity:1+count+payload.length];
+    [frame appendBytes:&flags length:1];
+    [frame appendBytes:((uint8_t *)&size)+4-count length:count];
+    [frame appendData:payload];
+    return sendAll(fd,frame.bytes,frame.length);
 }
 static NSDictionary *runJS(JSContext *ctx, NSDictionary *msg) {
     NSData *wire = [NSJSONSerialization dataWithJSONObject:msg options:0 error:nil];
@@ -63,7 +95,6 @@ static NSDictionary *runJS(JSContext *ctx, NSDictionary *msg) {
     if (state.length && ![state writeToURL:saveURL atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
         note(@"Cannot save. Keeping last good state"); return nil;
     }
-    if ([result[@"marker"] length]) note(result[@"marker"]);
     return result;
 }
 static JSContext *openStore(void) {
@@ -75,7 +106,7 @@ static JSContext *openStore(void) {
         state=[NSString stringWithContentsOfURL:saveURL encoding:NSUTF8StringEncoding error:nil];
         if(!state.length){note(@"Save unreadable");return nil;}
     }
-    if(!runJS(ctx,@{@"op":@"open",@"state":state,@"nonce":NSUUID.UUID.UUIDString}))return nil;
+    if(!runJS(ctx,@{@"op":@"open",@"state":state,@"cache":@(localCacheReady),@"nonce":NSUUID.UUID.UUIDString}))return nil;
     return ctx;
 }
 static NSDictionary *panelCall(NSDictionary *request) {
@@ -102,10 +133,14 @@ static BOOL callEngine(int fd, JSContext *ctx, NSDictionary *msg, double *due) {
     if(!result)return NO;
     double d = [result[@"delay"] doubleValue];
     *due = d < 0 ? -1 : CFAbsoluteTimeGetCurrent() + d/1000.;
+    NSUInteger sent=0;
     for (NSDictionary *entry in result[@"events"]) {
         NSData *packet = [[NSData alloc] initWithBase64EncodedString:entry[@"payload"] options:0];
-        if (!sendPacket(fd,packet)) return NO;
+        if (!sendPacket(fd,packet)) {note(@"Local write failed");return NO;}
+        sent+=packet.length;
     }
+    if([result[@"marker"] length])
+        note([NSString stringWithFormat:@"%@ (%lu raw bytes)",result[@"marker"],(unsigned long)sent]);
     return YES;
 }
 static BOOL drainFrames(int fd, JSContext *ctx, NSMutableData *pending, double *due) {
@@ -262,7 +297,12 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v2\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v3 POKIHIHI\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+#if TARGET_OS_IOS
+        NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
+        localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);
+        note(localCacheReady ? @"Five local tables verified before Unity" : @"Tables unavailable, using login data");
+#endif
         engine = [NSString stringWithContentsOfURL:script encoding:NSUTF8StringEncoding error:nil];
         if (!engine.length || !listenLocal(19011)) { note(@"Local startup failed"); return 7; }
 #if TARGET_OS_IOS
