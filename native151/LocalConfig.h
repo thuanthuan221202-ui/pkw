@@ -287,8 +287,9 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
     return setCount >= (int)map.count;
 }
 
-// Match PC Client-XL patch (0x3594e1: limitCard = 5000000): unlock all live Arena support cards
-// and keep CardManager.allowCardSupportInTurn enabled during the player's turn.
+// Match PC Client-XL patch (0x3594e1: limitCard = 5000000): unlock unlimited per-match uses on
+// Arena support cards WITHOUT touching CardManager.allowCardSupportInTurn (so Unity's native
+// 1-support-card-per-turn rule stays intact on every turn!).
 static void unlockArenaBuffCards(void **asms, size_t n,
     void *(*assembly_get_image)(void *),
     void *(*class_from_name)(void *, const char *, const char *),
@@ -313,7 +314,6 @@ static void unlockArenaBuffCards(void **asms, size_t n,
     if (!class_get_type || !type_get_object || !field_get_value || !field_set_value || !object_unbox) return;
     void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
     void *cardCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "Card");
-    void *cmCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "CardManager");
     if (!uObjCls || !cardCls) return;
 
     void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
@@ -340,12 +340,10 @@ static void unlockArenaBuffCards(void **asms, size_t n,
     if (count <= 0 || count > 64) return;
 
     void *fLimit = class_get_field_from_name(cardCls, "limitCard");
-    void *fCanUse = class_get_field_from_name(cardCls, "canUse");
     void *fSlotKey = class_get_field_from_name(cardCls, "SlotKey");
     void *fMana = class_get_field_from_name(cardCls, "ManaCost");
     void *fAngry = class_get_field_from_name(cardCls, "AngryCost");
     void *fFusion = class_get_field_from_name(cardCls, "FusionId");
-    void *mNormal = class_get_method_from_name(cardCls, "NormalCard", 0);
     if (!fLimit || type_get_type(field_get_type(fLimit)) != 0x08) return;
 
     int32_t patched = 0;
@@ -368,47 +366,11 @@ static void unlockArenaBuffCards(void **asms, size_t n,
         if (isSupport && lim < 5000000) {
             int32_t big = 5000000;
             field_set_value(card, fLimit, &big);
-            if (lim <= 0) {
-                if (fCanUse && type_get_type(field_get_type(fCanUse)) == 0x02) {
-                    uint8_t yes = 1;
-                    field_set_value(card, fCanUse, &yes);
-                }
-                if (mNormal) {
-                    void *nerr = NULL;
-                    runtime_invoke(mNormal, card, NULL, &nerr);
-                }
-            }
             patched++;
         }
     }
-    if (cmCls) {
-        void *cmTypeObj = type_get_object(class_get_type(cmCls));
-        void *cmArgs[] = { cmTypeObj }, *cmErr = NULL;
-        void *cmArr = cmTypeObj ? runtime_invoke(findObjs, NULL, cmArgs, &cmErr) : NULL;
-        if (!cmErr && cmArr) {
-            void *clErr = NULL;
-            void *clBox = runtime_invoke(getLen, cmArr, NULL, &clErr);
-            int32_t cmCount = (!clErr && clBox) ? *(int32_t *)object_unbox(clBox) : 0;
-            void *fAllowSup = class_get_field_from_name(cmCls, "allowCardSupportInTurn");
-            void *fAllowAct = class_get_field_from_name(cmCls, "allowActiveCard");
-            if (fAllowSup && type_get_type(field_get_type(fAllowSup)) == 0x02) {
-                for (int32_t i = 0; i < cmCount && i < 8; i++) {
-                    void *ga[] = { &i }, *ge = NULL;
-                    void *cm = runtime_invoke(getVal, cmArr, ga, &ge);
-                    if (ge || !cm) continue;
-                    uint8_t act = 1, sup = 0;
-                    if (fAllowAct && type_get_type(field_get_type(fAllowAct)) == 0x02) field_get_value(cm, fAllowAct, &act);
-                    field_get_value(cm, fAllowSup, &sup);
-                    if (act && !sup) {
-                        uint8_t yes = 1;
-                        field_set_value(cm, fAllowSup, &yes);
-                    }
-                }
-            }
-        }
-    }
     if (patched > 0 && !unlockedLogged) {
-        note([NSString stringWithFormat:@"Arena support cards unlocked (%d cards -> 5000000)", patched]);
+        note([NSString stringWithFormat:@"Arena support cards unlocked (%d cards -> 5000000, 1/turn intact)", patched]);
         unlockedLogged = YES;
     }
 }
