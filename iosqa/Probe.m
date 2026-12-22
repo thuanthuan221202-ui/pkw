@@ -39,6 +39,19 @@ static void checkSocket(void) {
     diagURL=[docs URLByAppendingPathComponent:@"status.txt"];
     saveURL=[docs URLByAppendingPathComponent:@"fixture.json"];
     note(@"iOS simulator scene started");
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    NSData *json=[@"[{\"id\":1}]" dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *tables=@{@"pet":json,@"cam":json,@"avatar":json,@"fairyland":json,@"linhthu":json};
+    NSURL *test=[docs URLByAppendingPathComponent:@"pet_configs.json"];
+    if(prepareTables(@{},docs,prefs)||!prepareTables(tables,docs,prefs)||
+       [prefs integerForKey:@"poki_reborn_version_camps"]!=3800||
+       [prefs integerForKey:@"poki_reborn_version_linhthus"]!=15101||
+       ![[NSData dataWithContentsOfURL:test] isEqualToData:json]){fail(@"table bootstrap");return;}
+    [@"stale" writeToURL:test atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if(!prepareTables(tables,docs,prefs)||![[NSData dataWithContentsOfURL:test] isEqualToData:json]){
+        fail(@"table refresh");return;
+    }
+    note(@"Five tables, version preferences and stale cache refresh OK");
     engine=@"let counter=0;function pkCall(text){const m=JSON.parse(text);let events=[],state='',admin={};"
     "if(m.op==='open'){counter=m.state?JSON.parse(m.state).counter:17;}"
     "if(m.op==='frame'){events.push({payload:m.frame});}"
