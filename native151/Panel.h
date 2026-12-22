@@ -79,7 +79,18 @@ static int chooseSweeps(int maximum) {
     NSDictionary *request=msg.body;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSDictionary *answer=panelCall(request);
-        dispatch_async(dispatch_get_main_queue(),^{reply(answer,answer?nil:@"Không thể đọc hoặc lưu dữ liệu. Hãy mở lại trò chơi.");});
+        BOOL shouldReload = [answer isKindOfClass:NSDictionary.class] &&
+            [answer[@"body"] isKindOfClass:NSDictionary.class] &&
+            [answer[@"body"][@"reconnect"] boolValue];
+        dispatch_async(dispatch_get_main_queue(),^{
+            reply(answer,answer?nil:@"Không thể đọc hoặc lưu dữ liệu. Hãy mở lại trò chơi.");
+            if (shouldReload) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self closePanel];
+                    triggerProfileReload();
+                });
+            }
+        });
     });
 }
 @end

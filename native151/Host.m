@@ -15,6 +15,10 @@ static const size_t limit = 5000000;
 static NSURL *saveURL, *diagURL;
 static NSString *engine;
 static JSContext *current;
+static int activeClientFd = -1;
+#if TARGET_OS_IOS
+static NSBundle *gUnityFramework;
+#endif
 static BOOL localCacheReady;
 static void note(NSString *event) {
     @synchronized (diagURL) {
@@ -117,9 +121,25 @@ static NSDictionary *panelCall(NSDictionary *request) {
         return response[@"admin"];
     }
 }
+static void disconnectActiveClient(void) {
+    int fd = -1;
+    @synchronized(saveURL) {
+        fd = activeClientFd;
+        activeClientFd = -1;
+    }
+    if (fd >= 0) shutdown(fd, SHUT_RDWR);
+}
 #if TARGET_OS_IOS
+static void triggerProfileReload(void);
 #import "Panel.h"
 #import "LocalConfig.h"
+static void triggerProfileReload(void) {
+    note(@"Profile switched; reloading Unity session");
+    disconnectActiveClient();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        reloadUnitySceneZero(gUnityFramework);
+    });
+}
 #endif
 static BOOL callEngine(int fd, JSContext *ctx, NSDictionary *msg, double *due) {
     NSDictionary *result;
@@ -175,8 +195,8 @@ static void serve(int fd) {
     struct timeval timeout = {10,0};
     setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
     JSContext *ctx;
-    @synchronized(saveURL){ctx=openStore();current=ctx;}
-    if(!ctx)return;
+    @synchronized(saveURL){ctx=openStore();current=ctx;activeClientFd=fd;}
+    if(!ctx){@synchronized(saveURL){if(activeClientFd==fd)activeClientFd=-1;}return;}
     double due = -1;
     NSMutableData *pending = [NSMutableData data];
     struct pollfd pollfd = {fd,POLLIN,0};
@@ -221,7 +241,7 @@ static BOOL listenLocal(uint16_t port) {
             @autoreleasepool {
                 note(@"Connected");
                 @try { serve(fd); } @catch (NSException *ex) { note(@"Local session error"); }
-                @synchronized(saveURL){current=nil;}
+                @synchronized(saveURL){current=nil;if(activeClientFd==fd)activeClientFd=-1;}
                 close(fd);
                 note(@"Disconnected");
             }
@@ -251,7 +271,33 @@ static void loadDefaults(NSDictionary *defaults) {
         note(@"Local defaults registered");
     } @catch (NSException *ex) { note(@"Local defaults unavailable"); }
 }
+// Clear ONLY stale Firebase RemoteConfig cache files so an older online fetch
+// (e.g. flipcard:0) can never override our bundled LocalDefaults.plist.
+// Never touches Buon-v2.json or Documents/*_configs.json.
+static void clearStaleRemoteConfigCache(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *appSup = [fm URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:NO error:nil];
+    NSURL *caches = [fm URLForDirectory:NSCachesDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:NO error:nil];
+    if (appSup) {
+        for (NSString *sub in @[@"Google/RemoteConfig", @"Google/FirebaseRemoteConfig"]) {
+            NSURL *dir = [appSup URLByAppendingPathComponent:sub];
+            if (dir && [fm fileExistsAtPath:dir.path]) {
+                [fm removeItemAtURL:dir error:nil];
+            }
+        }
+    }
+    if (caches) {
+        NSArray<NSURL *> *items = [fm contentsOfDirectoryAtURL:caches includingPropertiesForKeys:nil options:0 error:nil];
+        for (NSURL *item in items) {
+            NSString *n = item.lastPathComponent;
+            if ([n containsString:@"RemoteConfig"] || [n hasPrefix:@"RCN"] || [n hasPrefix:@"FIRRemoteConfig"]) {
+                [fm removeItemAtURL:item error:nil];
+            }
+        }
+    }
+}
 static int startUnity(int argc,char **argv) {
+    clearStaleRemoteConfigCache();
     NSBundle *app = NSBundle.mainBundle;
     NSDictionary *defaults = [NSDictionary dictionaryWithContentsOfURL:[app URLForResource:@"LocalDefaults" withExtension:@"plist"]];
     if (!defaults.count) return 2;
@@ -264,6 +310,7 @@ static int startUnity(int argc,char **argv) {
     NSString *path = [app.privateFrameworksPath stringByAppendingPathComponent:@"UnityFramework.framework"];
     NSBundle *framework = [NSBundle bundleWithPath:path];
     if (![framework load]) { note(@"UnityFramework load failed"); return 3; }
+    gUnityFramework = framework;
     Class entry = framework.principalClass ?: NSClassFromString(@"UnityFramework");
     if (![entry respondsToSelector:@selector(getInstance)]) { note(@"Missing Unity entry"); return 4; }
     id<UnityEntry> unity = [(Class<UnityEntry>)entry getInstance];
@@ -302,7 +349,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v5 POKIHIHI (356)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v6 POKIHIHI (357)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);

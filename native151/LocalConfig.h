@@ -1,23 +1,150 @@
-// Configures offline GameStatic endpoint AND populates all local RemoteConfig static fields
+// Configures offline GameStatic endpoint, populates all local RemoteConfig static fields
 // (SkillContent, EventConfig, ConfigUpStar, ConfigBonusAllPet, DataLandName, ContentHelpFlipCard,
-// ContentHelpHeoVang, FetchDataComplete) so skills, events, UpgradeStar/DotPha UI, and flipcard
-// work 100% offline on iOS even when Firebase remote fetch cannot complete.
+// ContentHelpHeoVang, FetchDataComplete), unlocks unlimited Arena support cards on iOS (matching PC
+// Client-XL limitCard=5000000), and exposes clean SceneManager.LoadScene(0) reload on profile switch.
 #import <CoreFoundation/CoreFoundation.h>
 
-static void *findManagedMethod(void **asms, size_t n,
+static void *findManagedClass(void **asms, size_t n,
     void *(*assembly_get_image)(void *),
     void *(*class_from_name)(void *, const char *, const char *),
-    void *(*class_get_method_from_name)(void *, const char *, int),
-    const char *ns, const char *clsName, const char *methodName, int argCount) {
+    const char *ns, const char *clsName) {
     for (size_t i = 0; i < n; i++) {
         void *img = assembly_get_image(asms[i]);
         if (!img) continue;
         void *c = class_from_name(img, ns, clsName);
-        if (!c) continue;
-        void *m = class_get_method_from_name(c, methodName, argCount);
-        if (m) return m;
+        if (c) return c;
     }
     return NULL;
+}
+
+// Find a non-generic method on `cls` with exact name, 1 parameter of `paramTypeEnum`,
+// and optional required return type enum (-1 = any non-generic-var return).
+static void *findSingleParamMethod(void *cls, const char *name, int paramTypeEnum, int retTypeEnum,
+    void *(*class_get_methods)(void *, void **),
+    const char *(*method_get_name)(void *),
+    uint32_t (*method_get_param_count)(void *),
+    void *(*method_get_param)(void *, uint32_t),
+    void *(*method_get_return_type)(void *),
+    int (*type_get_type)(void *)) {
+    if (!cls || !class_get_methods || !method_get_name || !method_get_param_count || !method_get_param) return NULL;
+    void *iter = NULL;
+    void *m = NULL;
+    while ((m = class_get_methods(cls, &iter)) != NULL) {
+        const char *mn = method_get_name(m);
+        if (!mn || strcmp(mn, name) != 0) continue;
+        if (method_get_param_count(m) != 1) continue;
+        void *p0 = method_get_param(m, 0);
+        if (!p0 || type_get_type(p0) != paramTypeEnum) continue;
+        if (method_get_return_type) {
+            void *rt = method_get_return_type(m);
+            int rtt = rt ? type_get_type(rt) : 0;
+            // Skip generic method/class type parameters (VAR=0x13, MVAR=0x1e)
+            if (rtt == 0x13 || rtt == 0x1e) continue;
+            if (retTypeEnum >= 0 && rtt != retTypeEnum) continue;
+        }
+        return m;
+    }
+    return NULL;
+}
+
+static void *findTwoParamMethod(void *cls, const char *name, int p0Type, int p1Type,
+    void *(*class_get_methods)(void *, void **),
+    const char *(*method_get_name)(void *),
+    uint32_t (*method_get_param_count)(void *),
+    void *(*method_get_param)(void *, uint32_t),
+    int (*type_get_type)(void *)) {
+    if (!cls || !class_get_methods) return NULL;
+    void *iter = NULL;
+    void *m = NULL;
+    while ((m = class_get_methods(cls, &iter)) != NULL) {
+        const char *mn = method_get_name(m);
+        if (!mn || strcmp(mn, name) != 0) continue;
+        if (method_get_param_count(m) != 2) continue;
+        void *a0 = method_get_param(m, 0);
+        void *a1 = method_get_param(m, 1);
+        if (!a0 || !a1) continue;
+        if (p0Type >= 0 && type_get_type(a0) != p0Type) continue;
+        if (p1Type >= 0 && type_get_type(a1) != p1Type) continue;
+        return m;
+    }
+    return NULL;
+}
+
+static BOOL setStaticManagedField(void *cls, void *f, void *managedVal,
+    void *(*field_get_object)(void *, void *),
+    void *(*object_get_class)(void *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*runtime_invoke)(void *, void *, void **, void **),
+    void (*field_static_set_value)(void *, void *)) {
+    void *fobj = field_get_object(f, cls);
+    void *setter = fobj ? class_get_method_from_name(object_get_class(fobj), "SetValue", 2) : NULL;
+    if (setter) {
+        void *args[] = { NULL, managedVal }, *err = NULL;
+        runtime_invoke(setter, fobj, args, &err);
+        if (!err) return YES;
+    }
+    if (field_static_set_value) {
+        field_static_set_value(f, managedVal);
+        return YES;
+    }
+    return NO;
+}
+
+static void *buildManagedDictionaryFromJson(void *dictCls, NSString *jsonStr,
+    void (*runtime_class_init)(void *),
+    void *(*object_new)(void *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*class_get_methods)(void *, void **),
+    const char *(*method_get_name)(void *),
+    uint32_t (*method_get_param_count)(void *),
+    void *(*method_get_param)(void *, uint32_t),
+    int (*type_get_type)(void *),
+    void *(*runtime_invoke)(void *, void *, void **, void **),
+    void *(*string_new)(const char *)) {
+    if (!dictCls || !object_new || !jsonStr.length) return NULL;
+    id parsed = [NSJSONSerialization JSONObjectWithData:[jsonStr dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) return NULL;
+    if (runtime_class_init) runtime_class_init(dictCls);
+    void *ctor = class_get_method_from_name(dictCls, ".ctor", 0);
+    void *addM = findTwoParamMethod(dictCls, "Add", 0x0e, -1, class_get_methods, method_get_name,
+        method_get_param_count, method_get_param, type_get_type);
+    if (!ctor || !addM) return NULL;
+    int valType = type_get_type(method_get_param(addM, 1));
+    void *inst = object_new(dictCls);
+    if (!inst) return NULL;
+    void *cerr = NULL;
+    runtime_invoke(ctor, inst, NULL, &cerr);
+    if (cerr) return NULL;
+    NSDictionary *dict = (NSDictionary *)parsed;
+    for (id rawKey in dict) {
+        NSString *ks = [rawKey isKindOfClass:NSString.class] ? rawKey : [rawKey description];
+        id rv = dict[rawKey];
+        void *mk = string_new(ks.UTF8String);
+        if (!mk) continue;
+        void *aerr = NULL;
+        if (valType == 0x0e) {
+            NSString *vs = [rv isKindOfClass:NSString.class] ? rv : [rv description];
+            void *mv = string_new(vs.UTF8String);
+            if (!mv) continue;
+            void *args[] = { mk, mv };
+            runtime_invoke(addM, inst, args, &aerr);
+        } else if (valType == 0x08) {
+            int32_t iv = [rv respondsToSelector:@selector(intValue)] ? [rv intValue] : 0;
+            void *args[] = { mk, &iv };
+            runtime_invoke(addM, inst, args, &aerr);
+        } else if (valType == 0x02) {
+            uint8_t bv = [rv respondsToSelector:@selector(boolValue)] ? ([rv boolValue] ? 1 : 0) : 0;
+            void *args[] = { mk, &bv };
+            runtime_invoke(addM, inst, args, &aerr);
+        } else if (valType == 0x1c) {
+            NSString *vs = [rv isKindOfClass:NSString.class] ? rv : [rv description];
+            void *mv = string_new(vs.UTF8String);
+            if (!mv) continue;
+            void *args[] = { mk, mv };
+            runtime_invoke(addM, inst, args, &aerr);
+        }
+    }
+    return inst;
 }
 
 static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictionary *defaults,
@@ -25,6 +152,9 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
     void *(*class_from_name)(void *, const char *, const char *),
     void *(*class_from_type)(void *),
     const char *(*class_get_name)(void *),
+    void (*runtime_class_init)(void *),
+    void *(*object_new)(void *),
+    void *(*type_get_object)(void *),
     void *(*class_get_field_from_name)(void *, const char *),
     void *(*field_get_type)(void *),
     int (*type_get_type)(void *),
@@ -33,12 +163,17 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
     void *(*field_get_object)(void *, void *),
     void *(*object_get_class)(void *),
     void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*class_get_methods)(void *, void **),
+    const char *(*method_get_name)(void *),
+    uint32_t (*method_get_param_count)(void *),
+    void *(*method_get_param)(void *, uint32_t),
+    void *(*method_get_return_type)(void *),
     void *(*runtime_invoke)(void *, void *, void **, void **),
     void *(*string_new)(const char *)) {
-    static BOOL appliedOnce = NO;
-    if (!defaults.count) return appliedOnce;
-    // If already applied and SkillContent + EventConfig are still populated, skip redundant work.
-    if (appliedOnce) {
+    static BOOL loggedOnce = NO;
+    if (!defaults.count) return NO;
+    // Skip redundant work if both SkillContent and EventConfig are already populated.
+    if (loggedOnce) {
         void *sf = class_get_field_from_name(cls, "SkillContent");
         void *ef = class_get_field_from_name(cls, "EventConfig");
         void *sv = NULL, *ev = NULL;
@@ -46,10 +181,25 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
         if (ef) field_static_get_value(ef, &ev);
         if ((!sf || sv) && (!ef || ev)) return YES;
     }
-    void *sfsFromJson = findManagedMethod(asms, n, assembly_get_image, class_from_name, class_get_method_from_name,
-        "Sfs2X.Entities.Data", "SFSObject", "NewFromJsonData", 1);
-    void *litToObj = findManagedMethod(asms, n, assembly_get_image, class_from_name, class_get_method_from_name,
-        "SFSLitJson", "JsonMapper", "ToObject", 1);
+
+    void *sfsCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "Sfs2X.Entities.Data", "SFSObject");
+    if (sfsCls && runtime_class_init) runtime_class_init(sfsCls);
+    void *sfsFromJson = findSingleParamMethod(sfsCls, "NewFromJsonData", 0x0e, 0x12,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+    if (!sfsFromJson && sfsCls) sfsFromJson = class_get_method_from_name(sfsCls, "NewFromJsonData", 1);
+
+    void *litCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "SFSLitJson", "JsonMapper");
+    if (!litCls) litCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "LitJson", "JsonMapper");
+    if (litCls && runtime_class_init) runtime_class_init(litCls);
+    // CRITICAL: JsonMapper has ToObject(JsonReader), ToObject(TextReader), ToObject(string), and generic ToObject<T>(string).
+    // findSingleParamMethod(..., 0x0e, 0x12) selects the EXACT non-generic JsonData ToObject(string) overload!
+    void *litToObj = findSingleParamMethod(litCls, "ToObject", 0x0e, 0x12,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+
+    void *juCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "JsonUtility");
+    if (juCls && runtime_class_init) runtime_class_init(juCls);
+    void *juFromJson = findTwoParamMethod(juCls, "FromJson", 0x0e, 0x12,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, type_get_type);
 
     NSDictionary *map = @{
         @"SkillContent": @"skill",
@@ -62,23 +212,24 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
         @"ContentHelpHeoVang": @"heo_vang_content_help",
     };
     int setCount = 0;
+    NSMutableArray *diag = [NSMutableArray array];
     for (NSString *fieldName in map) {
         NSString *key = map[fieldName];
         id val = defaults[key];
         if (![val isKindOfClass:NSString.class] || ![(NSString *)val length]) continue;
         void *f = class_get_field_from_name(cls, fieldName.UTF8String);
-        if (!f) continue;
+        if (!f) { [diag addObject:[NSString stringWithFormat:@"%@:nofield", fieldName]]; continue; }
         void *ftype = field_get_type(f);
         if (!ftype) continue;
         int ft = type_get_type(ftype);
+        void *fcls = class_from_type ? class_from_type(ftype) : NULL;
+        const char *cname = fcls ? class_get_name(fcls) : "?";
         void *str = string_new([(NSString *)val UTF8String]);
         if (!str) continue;
         void *managedVal = NULL;
         if (ft == 0x0e) {
             managedVal = str;
         } else if (ft == 0x12) {
-            void *fcls = class_from_type(ftype);
-            const char *cname = fcls ? class_get_name(fcls) : NULL;
             void *parseArgs[] = { str }, *perr = NULL;
             if (cname && strstr(cname, "SFSObject") && sfsFromJson) {
                 managedVal = runtime_invoke(sfsFromJson, NULL, parseArgs, &perr);
@@ -86,16 +237,27 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
             } else if (cname && strstr(cname, "JsonData") && litToObj) {
                 managedVal = runtime_invoke(litToObj, NULL, parseArgs, &perr);
                 if (perr) managedVal = NULL;
+            } else if (juFromJson && type_get_object) {
+                void *tobj = type_get_object(ftype);
+                if (tobj) {
+                    void *jargs[] = { str, tobj };
+                    managedVal = runtime_invoke(juFromJson, NULL, jargs, &perr);
+                    if (perr) managedVal = NULL;
+                }
             }
+        } else if (ft == 0x15) {
+            managedVal = buildManagedDictionaryFromJson(fcls, (NSString *)val,
+                runtime_class_init, object_new, class_get_method_from_name, class_get_methods,
+                method_get_name, method_get_param_count, method_get_param, type_get_type,
+                runtime_invoke, string_new);
         }
-        if (!managedVal) continue;
-        void *fobj = field_get_object(f, cls);
-        void *setter = fobj ? class_get_method_from_name(object_get_class(fobj), "SetValue", 2) : NULL;
-        if (setter) {
-            void *args[] = { NULL, managedVal }, *err = NULL;
-            runtime_invoke(setter, fobj, args, &err);
-            if (!err) setCount++;
+        BOOL ok = NO;
+        if (managedVal) {
+            ok = setStaticManagedField(cls, f, managedVal, field_get_object, object_get_class,
+                class_get_method_from_name, runtime_invoke, field_static_set_value);
+            if (ok) setCount++;
         }
+        [diag addObject:[NSString stringWithFormat:@"%@:%x:%s:%d", fieldName, ft, cname ? cname : "?", ok ? 1 : 0]];
     }
     NSDictionary *boolMap = @{
         @"ShowAvatarInLeaderboard": @"allow_show_avatar_in_leaderboard",
@@ -117,13 +279,179 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
         uint8_t yes = 1;
         field_static_set_value(doneField, &yes);
     }
-    if (setCount > 0) {
-        if (!appliedOnce) {
-            note([NSString stringWithFormat:@"Offline GameStatic configs applied (%d/%lu)", setCount, (unsigned long)map.count]);
-        }
-        appliedOnce = YES;
+    if (!loggedOnce) {
+        note([NSString stringWithFormat:@"Offline GameStatic configs applied (%d/%lu) [%@]",
+            setCount, (unsigned long)map.count, [diag componentsJoinedByString:@", "]]);
+        loggedOnce = YES;
     }
-    return appliedOnce;
+    return setCount >= (int)map.count;
+}
+
+// Match PC Client-XL patch (0x3594e1: limitCard = 5000000): unlock all live Arena support cards
+// and keep CardManager.allowCardSupportInTurn enabled during the player's turn.
+static void unlockArenaBuffCards(void **asms, size_t n,
+    void *(*assembly_get_image)(void *),
+    void *(*class_from_name)(void *, const char *, const char *),
+    void *(*class_get_type)(void *),
+    void *(*type_get_object)(void *),
+    void *(*class_get_field_from_name)(void *, const char *),
+    void *(*field_get_type)(void *),
+    int (*type_get_type)(void *),
+    void (*field_get_value)(void *, void *, void *),
+    void (*field_set_value)(void *, void *, void *),
+    void *(*object_get_class)(void *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*class_get_methods)(void *, void **),
+    const char *(*method_get_name)(void *),
+    uint32_t (*method_get_param_count)(void *),
+    void *(*method_get_param)(void *, uint32_t),
+    void *(*method_get_return_type)(void *),
+    void *(*runtime_invoke)(void *, void *, void **, void **),
+    int32_t (*string_length)(void *),
+    void *(*object_unbox)(void *)) {
+    static BOOL unlockedLogged = NO;
+    if (!class_get_type || !type_get_object || !field_get_value || !field_set_value || !object_unbox) return;
+    void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
+    void *cardCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "Card");
+    void *cmCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "CardManager");
+    if (!uObjCls || !cardCls) return;
+
+    void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+    if (!findObjs) return;
+
+    void *cardTypeObj = type_get_object(class_get_type(cardCls));
+    if (!cardTypeObj) return;
+    void *fargs[] = { cardTypeObj }, *ferr = NULL;
+    void *arr = runtime_invoke(findObjs, NULL, fargs, &ferr);
+    if (ferr || !arr) return;
+
+    void *sysArrCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "System", "Array");
+    void *arrCls = sysArrCls ? sysArrCls : object_get_class(arr);
+    void *getLen = arrCls ? class_get_method_from_name(arrCls, "get_Length", 0) : NULL;
+    void *getVal = arrCls ? findSingleParamMethod(arrCls, "GetValue", 0x08, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type) : NULL;
+    if (!getLen || !getVal) return;
+
+    void *lerr = NULL;
+    void *lenBox = runtime_invoke(getLen, arr, NULL, &lerr);
+    if (lerr || !lenBox) return;
+    int32_t count = *(int32_t *)object_unbox(lenBox);
+    if (count <= 0 || count > 64) return;
+
+    void *fLimit = class_get_field_from_name(cardCls, "limitCard");
+    void *fCanUse = class_get_field_from_name(cardCls, "canUse");
+    void *fSlotKey = class_get_field_from_name(cardCls, "SlotKey");
+    void *fMana = class_get_field_from_name(cardCls, "ManaCost");
+    void *fAngry = class_get_field_from_name(cardCls, "AngryCost");
+    void *fFusion = class_get_field_from_name(cardCls, "FusionId");
+    void *mNormal = class_get_method_from_name(cardCls, "NormalCard", 0);
+    if (!fLimit || type_get_type(field_get_type(fLimit)) != 0x08) return;
+
+    int32_t patched = 0;
+    for (int32_t i = 0; i < count; i++) {
+        void *gargs[] = { &i }, *gerr = NULL;
+        void *card = runtime_invoke(getVal, arr, gargs, &gerr);
+        if (gerr || !card) continue;
+        int32_t lim = 0, mana = 0, angry = 0, fusion = 0;
+        field_get_value(card, fLimit, &lim);
+        if (fMana && type_get_type(field_get_type(fMana)) == 0x08) field_get_value(card, fMana, &mana);
+        if (fAngry && type_get_type(field_get_type(fAngry)) == 0x08) field_get_value(card, fAngry, &angry);
+        if (fFusion && type_get_type(field_get_type(fFusion)) == 0x08) field_get_value(card, fFusion, &fusion);
+        BOOL hasSlot = NO;
+        if (fSlotKey && type_get_type(field_get_type(fSlotKey)) == 0x0e) {
+            void *sk = NULL;
+            field_get_value(card, fSlotKey, &sk);
+            hasSlot = sk && string_length(sk) > 0;
+        }
+        BOOL isSupport = (mana == 0 && angry == 0 && fusion == 0) || hasSlot;
+        if (isSupport && lim < 5000000) {
+            int32_t big = 5000000;
+            field_set_value(card, fLimit, &big);
+            if (lim <= 0) {
+                if (fCanUse && type_get_type(field_get_type(fCanUse)) == 0x02) {
+                    uint8_t yes = 1;
+                    field_set_value(card, fCanUse, &yes);
+                }
+                if (mNormal) {
+                    void *nerr = NULL;
+                    runtime_invoke(mNormal, card, NULL, &nerr);
+                }
+            }
+            patched++;
+        }
+    }
+    if (cmCls) {
+        void *cmTypeObj = type_get_object(class_get_type(cmCls));
+        void *cmArgs[] = { cmTypeObj }, *cmErr = NULL;
+        void *cmArr = cmTypeObj ? runtime_invoke(findObjs, NULL, cmArgs, &cmErr) : NULL;
+        if (!cmErr && cmArr) {
+            void *clErr = NULL;
+            void *clBox = runtime_invoke(getLen, cmArr, NULL, &clErr);
+            int32_t cmCount = (!clErr && clBox) ? *(int32_t *)object_unbox(clBox) : 0;
+            void *fAllowSup = class_get_field_from_name(cmCls, "allowCardSupportInTurn");
+            void *fAllowAct = class_get_field_from_name(cmCls, "allowActiveCard");
+            if (fAllowSup && type_get_type(field_get_type(fAllowSup)) == 0x02) {
+                for (int32_t i = 0; i < cmCount && i < 8; i++) {
+                    void *ga[] = { &i }, *ge = NULL;
+                    void *cm = runtime_invoke(getVal, cmArr, ga, &ge);
+                    if (ge || !cm) continue;
+                    uint8_t act = 1, sup = 0;
+                    if (fAllowAct && type_get_type(field_get_type(fAllowAct)) == 0x02) field_get_value(cm, fAllowAct, &act);
+                    field_get_value(cm, fAllowSup, &sup);
+                    if (act && !sup) {
+                        uint8_t yes = 1;
+                        field_set_value(cm, fAllowSup, &yes);
+                    }
+                }
+            }
+        }
+    }
+    if (patched > 0 && !unlockedLogged) {
+        note([NSString stringWithFormat:@"Arena support cards unlocked (%d cards -> 5000000)", patched]);
+        unlockedLogged = YES;
+    }
+}
+
+// Reload Unity scene 0 (Login/Bootstrap) on the main thread so switching/creating a profile
+// in Admin Panel immediately re-authenticates and loads the new save without force-quitting.
+static BOOL reloadUnitySceneZero(NSBundle *framework) {
+    if (!framework) return NO;
+    CFBundleRef lib = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)framework.bundleIdentifier);
+    if (!lib) return NO;
+#define API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn)); if (!fn) return NO;
+    API(void *,thread_current,(void))
+    API(void *,domain_get,(void))
+    API(void **,domain_get_assemblies,(void *,size_t *))
+    API(void *,assembly_get_image,(void *))
+    API(void *,class_from_name,(void *,const char *,const char *))
+    API(void *,class_get_methods,(void *,void **))
+    API(const char *,method_get_name,(void *))
+    API(uint32_t,method_get_param_count,(void *))
+    API(void *,method_get_param,(void *,uint32_t))
+    API(void *,method_get_return_type,(void *))
+    API(int,type_get_type,(void *))
+    API(void *,runtime_invoke,(void *,void *,void **,void **))
+#undef API
+    if (!thread_current()) return NO;
+    void *domain = domain_get();
+    if (!domain) return NO;
+    size_t n = 0;
+    void **asms = domain_get_assemblies(domain, &n);
+    if (!asms || !n || n > 4096) return NO;
+    void *smCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine.SceneManagement", "SceneManager");
+    if (!smCls) return NO;
+    void *loadM = findSingleParamMethod(smCls, "LoadScene", 0x08, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+    if (!loadM) return NO;
+    int32_t sceneIdx = 0;
+    void *args[] = { &sceneIdx }, *err = NULL;
+    runtime_invoke(loadM, NULL, args, &err);
+    if (!err) {
+        note(@"Unity reloaded to Login scene for new profile");
+        return YES;
+    }
+    return NO;
 }
 
 static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
@@ -132,6 +460,7 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     CFBundleRef lib = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)framework.bundleIdentifier);
     if (!lib) { if(tries==3)note(@"Unity bundle not ready");return NO; }
 #define API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn)); if (!fn) { if(tries==3)note(@"Unity API unavailable");return NO; }
+#define OPT_API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn));
     API(void *,thread_current,(void))
     API(void *,domain_get,(void))
     API(void **,domain_get_assemblies,(void *,size_t *))
@@ -153,7 +482,20 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     API(void *,string_new,(const char *))
     API(int32_t,string_length,(void *))
     API(const uint16_t *,string_chars,(void *))
+    OPT_API(void,runtime_class_init,(void *))
+    OPT_API(void *,object_new,(void *))
+    OPT_API(void *,class_get_type,(void *))
+    OPT_API(void *,type_get_object,(void *))
+    OPT_API(void,field_get_value,(void *,void *,void *))
+    OPT_API(void,field_set_value,(void *,void *,void *))
+    OPT_API(void *,class_get_methods,(void *,void **))
+    OPT_API(const char *,method_get_name,(void *))
+    OPT_API(uint32_t,method_get_param_count,(void *))
+    OPT_API(void *,method_get_param,(void *,uint32_t))
+    OPT_API(void *,method_get_return_type,(void *))
+    OPT_API(void *,object_unbox,(void *))
 #undef API
+#undef OPT_API
     if (!thread_current())return NO;
     void *domain=domain_get();
     if(!domain)return NO;
@@ -198,9 +540,18 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     }
     applyStaticConfigFields(asms, n, cls, defaults,
         assembly_get_image, class_from_name, class_from_type, class_get_name,
+        runtime_class_init, object_new, type_get_object,
         class_get_field_from_name, field_get_type, type_get_type,
         field_static_get_value, field_static_set_value,
-        field_get_object, object_get_class, class_get_method_from_name, runtime_invoke, string_new);
+        field_get_object, object_get_class, class_get_method_from_name,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
+        runtime_invoke, string_new);
+    unlockArenaBuffCards(asms, n,
+        assembly_get_image, class_from_name, class_get_type, type_get_object,
+        class_get_field_from_name, field_get_type, type_get_type,
+        field_get_value, field_set_value, object_get_class, class_get_method_from_name,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
+        runtime_invoke, string_length, object_unbox);
     BOOL ok=name && string_length(name)==9 && !memcmp(string_chars(name),local,sizeof(local)) && value==19011;
     if(!success && ok)note(@"Unity endpoint verified 127.0.0.1 port 19011");
     success=ok;
