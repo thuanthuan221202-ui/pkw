@@ -375,6 +375,117 @@ static void unlockArenaBuffCards(void **asms, size_t n,
     }
 }
 
+// Re-enable the native Surrender button (ServerGameLogic.btnSurrender) in Arena PVP,
+// where ServerGameLogic.Start hides it even though OnSurrender_Editor & server Surrender work natively.
+static void enableArenaSurrenderButton(void **asms, size_t n,
+    void *(*assembly_get_image)(void *),
+    void *(*class_from_name)(void *, const char *, const char *),
+    const char *(*class_get_name)(void *),
+    void *(*class_get_type)(void *),
+    void *(*type_get_object)(void *),
+    void *(*class_get_field_from_name)(void *, const char *),
+    int (*type_get_type)(void *),
+    void (*field_get_value)(void *, void *, void *),
+    void *(*object_get_class)(void *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*class_get_methods)(void *, void **),
+    const char *(*method_get_name)(void *),
+    uint32_t (*method_get_param_count)(void *),
+    void *(*method_get_param)(void *, uint32_t),
+    void *(*method_get_return_type)(void *),
+    void *(*runtime_invoke)(void *, void *, void **, void **),
+    void *(*object_unbox)(void *)) {
+    static void *lastLoggedGo = NULL;
+    if (!class_get_type || !type_get_object || !field_get_value || !object_unbox) return;
+    void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
+    void *sglCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "ServerGameLogic");
+    void *goCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "GameObject");
+    void *compCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Component");
+    if (!uObjCls || !sglCls || !goCls) return;
+
+    void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+    if (!findObjs) return;
+
+    void *sglTypeObj = type_get_object(class_get_type(sglCls));
+    if (!sglTypeObj) return;
+    void *fargs[] = { sglTypeObj }, *ferr = NULL;
+    void *arr = runtime_invoke(findObjs, NULL, fargs, &ferr);
+    if (ferr || !arr) return;
+
+    void *sysArrCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "System", "Array");
+    void *arrCls = sysArrCls ? sysArrCls : object_get_class(arr);
+    void *getLen = arrCls ? class_get_method_from_name(arrCls, "get_Length", 0) : NULL;
+    void *getVal = arrCls ? findSingleParamMethod(arrCls, "GetValue", 0x08, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type) : NULL;
+    if (!getLen || !getVal) return;
+
+    void *lerr = NULL;
+    void *lenBox = runtime_invoke(getLen, arr, NULL, &lerr);
+    if (lerr || !lenBox) return;
+    int32_t count = *(int32_t *)object_unbox(lenBox);
+    if (count <= 0 || count > 16) return;
+
+    void *fBtn = class_get_field_from_name(sglCls, "btnSurrender");
+    void *getGameObj = compCls ? class_get_method_from_name(compCls, "get_gameObject", 0) : NULL;
+    void *getActiveSelf = class_get_method_from_name(goCls, "get_activeSelf", 0);
+    void *setActive = class_get_method_from_name(goCls, "SetActive", 1);
+    if (!fBtn || !getActiveSelf || !setActive) return;
+
+    for (int32_t i = 0; i < count; i++) {
+        void *gargs[] = { &i }, *gerr = NULL;
+        void *sgl = runtime_invoke(getVal, arr, gargs, &gerr);
+        if (gerr || !sgl) continue;
+        void *btnObj = NULL;
+        field_get_value(sgl, fBtn, &btnObj);
+        if (!btnObj) continue;
+        void *go = NULL;
+        void *bcls = object_get_class(btnObj);
+        const char *bname = bcls ? class_get_name(bcls) : NULL;
+        if (bcls == goCls || (bname && strcmp(bname, "GameObject") == 0)) {
+            go = btnObj;
+        } else if (getGameObj) {
+            void *oerr = NULL;
+            go = runtime_invoke(getGameObj, btnObj, NULL, &oerr);
+            if (oerr) go = NULL;
+        }
+        if (!go) continue;
+        void *aerr = NULL;
+        void *abox = runtime_invoke(getActiveSelf, go, NULL, &aerr);
+        if (aerr || !abox) continue;
+        uint8_t active = *(uint8_t *)object_unbox(abox);
+        if (!active) {
+            uint8_t yes = 1;
+            void *sargs[] = { &yes }, *serr = NULL;
+            runtime_invoke(setActive, go, sargs, &serr);
+            if (!serr && go != lastLoggedGo) {
+                note(@"Arena surrender button enabled");
+                lastLoggedGo = go;
+            }
+        }
+    }
+}
+
+// Keep LocalEngine store.data.pid synchronized with Unity's static UserInfo.CurrentPetId
+// so Arena SearchArenaPVP always launches with the pet selected in UI even on fresh launch.
+static void syncUnityCurrentPet(void **asms, size_t n,
+    void *(*assembly_get_image)(void *),
+    void *(*class_from_name)(void *, const char *, const char *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*runtime_invoke)(void *, void *, void **, void **),
+    void *(*object_unbox)(void *)) {
+    if (!object_unbox) return;
+    void *uiCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "UserInfo");
+    if (!uiCls) return;
+    void *getPid = class_get_method_from_name(uiCls, "get_CurrentPetId", 0);
+    if (!getPid) return;
+    void *err = NULL;
+    void *boxed = runtime_invoke(getPid, NULL, NULL, &err);
+    if (err || !boxed) return;
+    int32_t pid = *(int32_t *)object_unbox(boxed);
+    if (pid > 0) syncClientPet(pid);
+}
+
 // Reload Unity scene 0 (Login/Bootstrap) on the main thread so switching/creating a profile
 // in Admin Panel immediately re-authenticates and loads the new save without force-quitting.
 static BOOL reloadUnitySceneZero(NSBundle *framework) {
@@ -514,6 +625,15 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
         field_get_value, field_set_value, object_get_class, class_get_method_from_name,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
         runtime_invoke, string_length, object_unbox);
+    enableArenaSurrenderButton(asms, n,
+        assembly_get_image, class_from_name, class_get_name, class_get_type, type_get_object,
+        class_get_field_from_name, type_get_type, field_get_value,
+        object_get_class, class_get_method_from_name,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
+        runtime_invoke, object_unbox);
+    syncUnityCurrentPet(asms, n,
+        assembly_get_image, class_from_name, class_get_method_from_name,
+        runtime_invoke, object_unbox);
     BOOL ok=name && string_length(name)==9 && !memcmp(string_chars(name),local,sizeof(local)) && value==19011;
     if(!success && ok)note(@"Unity endpoint verified 127.0.0.1 port 19011");
     success=ok;

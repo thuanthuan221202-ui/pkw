@@ -18,6 +18,7 @@ static JSContext *current;
 static int activeClientFd = -1;
 #if TARGET_OS_IOS
 static NSBundle *gUnityFramework;
+static int32_t gLastSyncedPetId = 0;
 #endif
 static BOOL localCacheReady;
 static void note(NSString *event) {
@@ -131,10 +132,22 @@ static void disconnectActiveClient(void) {
 }
 #if TARGET_OS_IOS
 static void triggerProfileReload(void);
+static void syncClientPet(int32_t pid) {
+    if (pid <= 0) return;
+    @synchronized(saveURL) {
+        if (!current || activeClientFd < 0 || pid == gLastSyncedPetId) return;
+        NSDictionary *res = runJS(current, @{@"op": @"sync_pet", @"pid": @(pid)});
+        if (res && [res[@"synced"] boolValue]) {
+            gLastSyncedPetId = pid;
+            if ([res[@"marker"] length]) note(res[@"marker"]);
+        }
+    }
+}
 #import "Panel.h"
 #import "LocalConfig.h"
 static void triggerProfileReload(void) {
     note(@"Profile switched; reloading Unity session");
+    @synchronized(saveURL) { gLastSyncedPetId = 0; }
     disconnectActiveClient();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         reloadUnitySceneZero(gUnityFramework);
@@ -195,7 +208,12 @@ static void serve(int fd) {
     struct timeval timeout = {10,0};
     setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
     JSContext *ctx;
-    @synchronized(saveURL){ctx=openStore();current=ctx;activeClientFd=fd;}
+    @synchronized(saveURL){
+        ctx=openStore();current=ctx;activeClientFd=fd;
+#if TARGET_OS_IOS
+        gLastSyncedPetId = 0;
+#endif
+    }
     if(!ctx){@synchronized(saveURL){if(activeClientFd==fd)activeClientFd=-1;}return;}
     double due = -1;
     NSMutableData *pending = [NSMutableData data];
@@ -323,7 +341,7 @@ static int startUnity(int argc,char **argv) {
              queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event) {
             if(activeWindow())localGameSettings(framework, defaults);
         }];
-        [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *timer) {
+        [NSTimer scheduledTimerWithTimeInterval:0.4 repeats:YES block:^(NSTimer *timer) {
             installPanel();
             if(!activeWindow())return;
             localGameSettings(framework, defaults);
@@ -349,7 +367,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v7 POKIHIHI (358)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v8 POKIHIHI (359)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);
