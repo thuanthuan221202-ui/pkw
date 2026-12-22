@@ -71,8 +71,9 @@ static int chooseSweeps(int maximum) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)userContentController:(WKUserContentController *)u didReceiveScriptMessage:(WKScriptMessage *)msg replyHandler:(void (^)(id, NSString *))reply {
+    NSString *page=msg.frameInfo.request.URL.absoluteString;
     if(!msg.frameInfo.isMainFrame || msg.webView!=self.web || ![msg.body isKindOfClass:NSDictionary.class] ||
-       ![msg.frameInfo.request.URL.absoluteString hasPrefix:@"about:blank"]){
+       (page.length && ![page isEqualToString:@"about:blank"])){
         reply(nil,@"Trang không hợp lệ");return;
     }
     NSDictionary *request=msg.body;

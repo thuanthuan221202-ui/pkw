@@ -262,7 +262,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v2\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
         engine = [NSString stringWithContentsOfURL:script encoding:NSUTF8StringEncoding error:nil];
         if (!engine.length || !listenLocal(19011)) { note(@"Local startup failed"); return 7; }
 #if TARGET_OS_IOS
