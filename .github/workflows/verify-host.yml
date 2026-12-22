@@ -1,0 +1,18 @@
+name: iOS simulator host check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['iosqa/**', '.github/workflows/verify-host.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify on an installed iPhone simulator using synthetic data
+        run: bash iosqa/verify.sh
