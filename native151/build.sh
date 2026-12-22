@@ -6,7 +6,7 @@ xcrun --sdk macosx clang -isysroot "$(xcrun --sdk macosx --show-sdk-path)" nativ
 (cd build && python3 ../native151/smoke.py)
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.1 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" native151/Host.m "${common[@]}" -framework UIKit -Wl,-rpath,@executable_path/Frameworks -o build/LocalUnityHost
 cd build
-xcrun lipo -verify_arch arm64 LocalUnityHost
+xcrun lipo LocalUnityHost -verify_arch arm64
 xcrun vtool -show-build LocalUnityHost | tee target.txt
 grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)' target.txt
 grep -Eq 'minos[[:space:]]+16\.1([[:space:]]|$)' target.txt
