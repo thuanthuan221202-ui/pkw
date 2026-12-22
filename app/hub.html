@@ -1,0 +1,27 @@
+<style>
+#home{position:absolute;inset:0;z-index:2;background:#062858 center/cover no-repeat;overflow:hidden}
+#home .land{position:absolute;transform:translate(-50%,-50%);border:0;background:none;display:flex;align-items:center;justify-content:end;flex-direction:column;padding:0;font-weight:1000;text-shadow:0 2px #040565,0 -2px #040565,2px 0 #040565,-2px 0 #040565,0 3px 6px #101046}
+.land img{max-width:100%;max-height:78%;object-fit:contain;filter:drop-shadow(0 3px 2px #0005)}
+.land:active{filter:brightness(1.25)}
+#account,#ongoing{position:absolute;top:2%;left:1.5%;font-size:.88em;border:1px solid #55d7ff;background:linear-gradient(#143c82dd,#041843ee);padding:.44em .85em;box-shadow:0 2px 6px #05103966}
+#ongoing{left:39%;background:linear-gradient(#ffbe28,#943713);border-color:#ffef8b}
+#connect{position:absolute;inset:0;z-index:10;text-align:center;background:radial-gradient(ellipse at 50% 80%,#244990,#070e28);padding:8% 14%;line-height:1.45}
+#connect h1{margin:0;color:#ffe083}#connect p{font-size:1.05em}#connect label{color:#aaf6ff;text-decoration:underline;cursor:pointer}
+#panel{position:absolute;inset:4% 6%;background:linear-gradient(155deg,#06214df7,#080d3bfa);border:2px solid #28ddff;border-radius:.85em;padding:1em;display:flex;flex-direction:column;box-shadow:0 0 0 100vw #0008}
+#head{display:flex;align-items:center;gap:.8em;color:#ffdc57}#head b{font-size:1.24em;flex:1}#head button{font-size:1.08em}
+#list{margin-top:.6em;overflow:auto;overscroll-behavior:contain;padding:.15em;flex:1;-webkit-overflow-scrolling:touch}
+#list button,#list select,#list input{font-size:1em;min-height:2.35em}
+#list input{max-width:10em;border-radius:.4em;border:1px solid #71e8ff;background:#12366b;padding:.3em;color:#fff;user-select:text;-webkit-user-select:text}
+.row{display:flex;gap:.6em;align-items:center;justify-content:space-between;padding:.5em;border-bottom:1px solid #1e598e;line-height:1.36}
+.row span{flex:1}.row small{display:block;color:#93e4ff;font-size:.87em}.row button{white-space:nowrap}
+#note{min-height:1.2em;margin-top:.45em;color:#ffe36e;text-align:center}
+#list .go{background:linear-gradient(#f8ae0f,#ad3914);border-color:#ffe389}
+#home .land.side{font-size:.83em}#status{position:absolute;bottom:1%;left:1%;color:#fff;text-shadow:1px 1px 2px #001;font-size:.74em;padding:.4em .6em;background:#03204aae;border-radius:.4em}
+</style>
+<section id="home"><div id="place"></div>
+<button id="account"></button><button id="ongoing" hidden>Tiếp tục trận</button>
+<div id="status">Hồ sơ iPhone</div>
+<section id="panel" hidden><header id="head"><b id="heading"></b><button id="closePanel">Đóng ×</button></header><div id="list"></div><div id="note" role="status"></div></section>
+<section id="connect"><h1>Long Huyết</h1><p id="msg">Đang kiểm tra tài nguyên trên thiết bị…</p>
+<button id="reload">Đọc lại dữ liệu</button><p><label for="file">Chọn tệp .pkw cho phiên này</label><input id="file" type="file" hidden></p></section>
+</section>

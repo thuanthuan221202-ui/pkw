@@ -11,3 +11,5 @@ xcuserdata/
 DerivedData/
 unity/obj/
 unity/bin/
+Mobile.xcodeproj/
+*.pkw

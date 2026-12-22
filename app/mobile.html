@@ -1,0 +1,53 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Long Huyết · Đảo Vệ Thần</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+body{margin:0;color:white;background:#050d1e;font:700 15px Arial,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;height:100dvh;overflow:hidden}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{position:relative;width:var(--w,100vw);aspect-ratio:16/9;isolation:isolate;overflow:hidden;box-shadow:0 0 50px #15588f47;font-size:calc(var(--w,100vw)*.019)}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#board{position:absolute;top:3.7%;width:41.3%;left:29.35%;display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);gap:.65%;padding:.92%;aspect-ratio:1;touch-action:none;background:#102b30;border:2px solid #069db6;border-radius:4%;box-shadow:inset 0 0 10px #00e7ff77,0 3px 12px #00162872}
+button,select,dialog{background:linear-gradient(#278bd9,#06428d);border:1px solid #87e7ff;border-radius:.48em;color:white;padding:.4em .65em;cursor:pointer;font:inherit;text-shadow:0 1px 2px #000;touch-action:manipulation}
+button:disabled,select:disabled{opacity:.63}
+select{background-color:#074486}
+.gem{min-width:0;min-height:0;touch-action:none;padding:0;border:0;background:transparent;position:relative}
+.gem img{position:absolute;width:100%;height:100%;inset:0;pointer-events:none}
+.chosen,.suggest{outline:2px solid #fff28a;z-index:1;filter:brightness(1.45);box-shadow:0 0 8px #ffb51f}
+.chosen{transform:scale(1.08)}.suggest{animation:pulse .64s ease-in-out infinite alternate}
+@keyframes pulse{to{transform:scale(.84)}}
+#controls{position:absolute;bottom:2.6%;left:28%;width:44%;text-align:center;border-radius:.65em;background:linear-gradient(#161737c9,#08122aee);border:1px solid #2e8abb;padding:.33em .45em}
+.line{display:flex;align-items:center;gap:.42em;justify-content:space-evenly}
+.line>*{flex:auto;white-space:nowrap}
+#feed{color:#ffde76;text-shadow:1px 1px 2px #000;font-size:.92em;margin-bottom:.3em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#again,#restart{background:linear-gradient(#ffb808,#d35213);border-color:#ffe26c}
+#info{color:#a4faff}
+dialog{width:min(94vw,410px);line-height:1.42;background:#0c2245;cursor:auto;padding:16px;border-radius:14px;max-height:88vh;overflow-y:auto;font-size:15px}
+dialog::backdrop{background:#01061bc4}
+#save{display:block;color:#8ce5f7;font-size:13px;margin:12px 0}
+#outcome,#loading{position:absolute;top:21%;left:30%;width:40%;text-align:center;background:linear-gradient(#03142de6,#105c8aee);border:1px solid #6bedff;border-radius:1em;padding:1em}
+#outcome strong{color:#ffce49;display:block;font-size:1.8em;text-shadow:0 .07em .06em #090512}
+#progress{margin:.55em 0 1em}
+#loading{top:40%}
+[hidden]{display:none!important}
+#rotate{display:none}
+@media(orientation:portrait){#rotate{display:block;position:absolute;bottom:15vh;color:#87d9fb;font-size:14px;text-align:center}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body><main>
+<canvas id="field" width="1440" height="810"></canvas>
+<div id="board" aria-label="Bàn đấu 8 nhân 8"></div>
+<div id="controls"><div id="feed" role="status"></div>
+<div class="line"><button id="info" aria-label="Luật chơi và tiến độ">Menu</button>
+<select id="mode" aria-label="Độ khó"><option value="easy">Dễ</option><option value="normal" selected>Thường</option><option value="hard">Khó</option></select>
+<button id="hint">Gợi ý</button><button id="again">Trận mới</button></div></div>
+<div id="outcome" hidden><strong id="result"></strong><div id="progress"></div><button id="exitResult">Về sảnh</button> <button id="resume">Chơi tiếp</button></div>
+<div id="loading">Đang tải sân đấu…</div>/* HUB */</main>
+<div id="rotate">Xoay ngang iPhone để chơi toàn màn hình.</div>
+<dialog id="help"><b>Đấu offline</b>
+<p>Chạm hai ô liền nhau hoặc kéo để ghép từ 3 viên. Tim hồi máu, lửa tăng mana, sét tăng nộ, xoáy hút năng lượng, khiên tăng giáp và kiếm gây sát thương.</p>
+<p>Đủ 100 nộ sẽ cường hóa đòn đánh. Ma Nhãn tự kích hoạt sau lượt hợp lệ nếu đối phương còn sống. Tích lũy đủ chiến thắng theo mốc của đảo để nhận pet.</p>
+<p id="wins"></p><small id="save"></small><button id="leave">Về sảnh</button> <button id="back">Quay lại</button></dialog>
+<dialog id="confirm"><p>Bỏ trận đang chơi? Số trận đã thắng vẫn được giữ.</p><div class="line"><button id="cancel">Chơi tiếp</button><button id="restart">Đổi trận</button></div></dialog>
+<script>/* CORE */</script>
+<script>/* MOBILE */</script></body></html>
