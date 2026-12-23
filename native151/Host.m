@@ -367,7 +367,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v8 POKIHIHI (359)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v9 POKIHIHI (360)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);

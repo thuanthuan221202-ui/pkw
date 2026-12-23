@@ -375,12 +375,15 @@ static void unlockArenaBuffCards(void **asms, size_t n,
     }
 }
 
-// Re-enable the native Surrender button (ServerGameLogic.btnSurrender) in Arena PVP,
-// where ServerGameLogic.Start hides it even though OnSurrender_Editor & server Surrender work natively.
+// Re-enable the native Surrender button ("ButtonSur" / btnSurrender) in Arena PVP.
+// level2 attaches GameMainBoss (subclass of GameMain) whose Start() hides ButtonSur in ArenaPVP
+// even though OnSurrender_Editor & server Surrender work natively.
+// Uses BOTH direct scene-graph lookup (ButtonChat -> SafeArea -> ButtonSur) and GameMain/GameMainBoss/ServerGameLogic fallback.
 static void enableArenaSurrenderButton(void **asms, size_t n,
     void *(*assembly_get_image)(void *),
     void *(*class_from_name)(void *, const char *, const char *),
     const char *(*class_get_name)(void *),
+    void *(*class_get_parent)(void *),
     void *(*class_get_type)(void *),
     void *(*type_get_object)(void *),
     void *(*class_get_field_from_name)(void *, const char *),
@@ -394,73 +397,132 @@ static void enableArenaSurrenderButton(void **asms, size_t n,
     void *(*method_get_param)(void *, uint32_t),
     void *(*method_get_return_type)(void *),
     void *(*runtime_invoke)(void *, void *, void **, void **),
+    void *(*string_new)(const char *),
     void *(*object_unbox)(void *)) {
     static void *lastLoggedGo = NULL;
-    if (!class_get_type || !type_get_object || !field_get_value || !object_unbox) return;
-    void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
-    void *sglCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "ServerGameLogic");
+    if (!object_unbox) return;
     void *goCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "GameObject");
     void *compCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Component");
-    if (!uObjCls || !sglCls || !goCls) return;
+    void *tfCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Transform");
+    if (!goCls) return;
 
+    void *getGameObj = compCls ? class_get_method_from_name(compCls, "get_gameObject", 0) : NULL;
+    void *getActiveSelf = class_get_method_from_name(goCls, "get_activeSelf", 0);
+    void *setActive = class_get_method_from_name(goCls, "SetActive", 1);
+    if (!getActiveSelf || !setActive) return;
+
+    // Route 1: Direct scene-graph lookup via active sibling "ButtonChat" -> parent ("SafeArea") -> Find("ButtonSur").
+    // Transform.Find locates inactive children reliably regardless of MonoBehaviour inheritance.
+    if (tfCls && getGameObj && string_new) {
+        void *goFind = findSingleParamMethod(goCls, "Find", 0x0e, -1,
+            class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+        void *goGetTf = class_get_method_from_name(goCls, "get_transform", 0);
+        void *tfGetParent = class_get_method_from_name(tfCls, "get_parent", 0);
+        void *tfFind = findSingleParamMethod(tfCls, "Find", 0x0e, -1,
+            class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+        if (goFind && goGetTf && tfGetParent && tfFind) {
+            void *chatName = string_new("ButtonChat");
+            void *fargs[] = { chatName }, *ferr = NULL;
+            void *chatGo = chatName ? runtime_invoke(goFind, NULL, fargs, &ferr) : NULL;
+            if (!ferr && chatGo) {
+                void *terr = NULL;
+                void *chatTf = runtime_invoke(goGetTf, chatGo, NULL, &terr);
+                void *perr = NULL;
+                void *parentTf = (!terr && chatTf) ? runtime_invoke(tfGetParent, chatTf, NULL, &perr) : NULL;
+                if (!perr && parentTf) {
+                    void *surName = string_new("ButtonSur");
+                    void *sfargs[] = { surName }, *sferr = NULL;
+                    void *surTf = surName ? runtime_invoke(tfFind, parentTf, sfargs, &sferr) : NULL;
+                    if (!sferr && surTf) {
+                        void *gerr = NULL;
+                        void *surGo = runtime_invoke(getGameObj, surTf, NULL, &gerr);
+                        if (!gerr && surGo) {
+                            void *aerr = NULL;
+                            void *abox = runtime_invoke(getActiveSelf, surGo, NULL, &aerr);
+                            if (!aerr && abox && !(*(uint8_t *)object_unbox(abox))) {
+                                uint8_t yes = 1;
+                                void *sargs[] = { &yes }, *serr = NULL;
+                                runtime_invoke(setActive, surGo, sargs, &serr);
+                                if (!serr && surGo != lastLoggedGo) {
+                                    note(@"Arena surrender button enabled (ButtonSur)");
+                                    lastLoggedGo = surGo;
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Route 2: Fallback via FindObjectsOfType on GameMain / GameMainBoss / ServerGameLogic -> btnSurrender field.
+    if (!class_get_type || !type_get_object || !field_get_value) return;
+    void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
+    if (!uObjCls) return;
     void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
     if (!findObjs) return;
 
-    void *sglTypeObj = type_get_object(class_get_type(sglCls));
-    if (!sglTypeObj) return;
-    void *fargs[] = { sglTypeObj }, *ferr = NULL;
-    void *arr = runtime_invoke(findObjs, NULL, fargs, &ferr);
-    if (ferr || !arr) return;
-
     void *sysArrCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "System", "Array");
-    void *arrCls = sysArrCls ? sysArrCls : object_get_class(arr);
-    void *getLen = arrCls ? class_get_method_from_name(arrCls, "get_Length", 0) : NULL;
-    void *getVal = arrCls ? findSingleParamMethod(arrCls, "GetValue", 0x08, -1,
-        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type) : NULL;
-    if (!getLen || !getVal) return;
-
-    void *lerr = NULL;
-    void *lenBox = runtime_invoke(getLen, arr, NULL, &lerr);
-    if (lerr || !lenBox) return;
-    int32_t count = *(int32_t *)object_unbox(lenBox);
-    if (count <= 0 || count > 16) return;
-
-    void *fBtn = class_get_field_from_name(sglCls, "btnSurrender");
-    void *getGameObj = compCls ? class_get_method_from_name(compCls, "get_gameObject", 0) : NULL;
-    void *getActiveSelf = class_get_method_from_name(goCls, "get_activeSelf", 0);
-    void *setActive = class_get_method_from_name(goCls, "SetActive", 1);
-    if (!fBtn || !getActiveSelf || !setActive) return;
-
-    for (int32_t i = 0; i < count; i++) {
-        void *gargs[] = { &i }, *gerr = NULL;
-        void *sgl = runtime_invoke(getVal, arr, gargs, &gerr);
-        if (gerr || !sgl) continue;
-        void *btnObj = NULL;
-        field_get_value(sgl, fBtn, &btnObj);
-        if (!btnObj) continue;
-        void *go = NULL;
-        void *bcls = object_get_class(btnObj);
-        const char *bname = bcls ? class_get_name(bcls) : NULL;
-        if (bcls == goCls || (bname && strcmp(bname, "GameObject") == 0)) {
-            go = btnObj;
-        } else if (getGameObj) {
-            void *oerr = NULL;
-            go = runtime_invoke(getGameObj, btnObj, NULL, &oerr);
-            if (oerr) go = NULL;
+    const char *classNames[] = { "GameMainBoss", "GameMain", "ServerGameLogic" };
+    for (int ci = 0; ci < 3; ci++) {
+        void *targetCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", classNames[ci]);
+        if (!targetCls) continue;
+        void *fBtn = NULL;
+        for (void *walk = targetCls; walk && !fBtn; walk = class_get_parent ? class_get_parent(walk) : NULL) {
+            fBtn = class_get_field_from_name(walk, "btnSurrender");
         }
-        if (!go) continue;
-        void *aerr = NULL;
-        void *abox = runtime_invoke(getActiveSelf, go, NULL, &aerr);
-        if (aerr || !abox) continue;
-        uint8_t active = *(uint8_t *)object_unbox(abox);
-        if (!active) {
-            uint8_t yes = 1;
-            void *sargs[] = { &yes }, *serr = NULL;
-            runtime_invoke(setActive, go, sargs, &serr);
-            if (!serr && go != lastLoggedGo) {
-                note(@"Arena surrender button enabled");
-                lastLoggedGo = go;
+        if (!fBtn) continue;
+
+        void *typeObj = type_get_object(class_get_type(targetCls));
+        if (!typeObj) continue;
+        void *fargs[] = { typeObj }, *ferr = NULL;
+        void *arr = runtime_invoke(findObjs, NULL, fargs, &ferr);
+        if (ferr || !arr) continue;
+
+        void *arrCls = sysArrCls ? sysArrCls : object_get_class(arr);
+        void *getLen = arrCls ? class_get_method_from_name(arrCls, "get_Length", 0) : NULL;
+        void *getVal = arrCls ? findSingleParamMethod(arrCls, "GetValue", 0x08, -1,
+            class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type) : NULL;
+        if (!getLen || !getVal) continue;
+
+        void *lerr = NULL;
+        void *lenBox = runtime_invoke(getLen, arr, NULL, &lerr);
+        if (lerr || !lenBox) continue;
+        int32_t count = *(int32_t *)object_unbox(lenBox);
+        if (count <= 0 || count > 16) continue;
+
+        for (int32_t i = 0; i < count; i++) {
+            void *gargs[] = { &i }, *gerr = NULL;
+            void *inst = runtime_invoke(getVal, arr, gargs, &gerr);
+            if (gerr || !inst) continue;
+            void *btnObj = NULL;
+            field_get_value(inst, fBtn, &btnObj);
+            if (!btnObj) continue;
+            void *go = NULL;
+            void *bcls = object_get_class(btnObj);
+            const char *bname = bcls ? class_get_name(bcls) : NULL;
+            if (bcls == goCls || (bname && strcmp(bname, "GameObject") == 0)) {
+                go = btnObj;
+            } else if (getGameObj) {
+                void *oerr = NULL;
+                go = runtime_invoke(getGameObj, btnObj, NULL, &oerr);
+                if (oerr) go = NULL;
+            }
+            if (!go) continue;
+            void *aerr = NULL;
+            void *abox = runtime_invoke(getActiveSelf, go, NULL, &aerr);
+            if (aerr || !abox) continue;
+            uint8_t active = *(uint8_t *)object_unbox(abox);
+            if (!active) {
+                uint8_t yes = 1;
+                void *sargs[] = { &yes }, *serr = NULL;
+                runtime_invoke(setActive, go, sargs, &serr);
+                if (!serr && go != lastLoggedGo) {
+                    note([NSString stringWithFormat:@"Arena surrender button enabled (%s.btnSurrender)", classNames[ci]]);
+                    lastLoggedGo = go;
+                }
             }
         }
     }
@@ -567,6 +629,7 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     OPT_API(void *,method_get_param,(void *,uint32_t))
     OPT_API(void *,method_get_return_type,(void *))
     OPT_API(void *,object_unbox,(void *))
+    OPT_API(void *,class_get_parent,(void *))
 #undef API
 #undef OPT_API
     if (!thread_current())return NO;
@@ -626,11 +689,11 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
         runtime_invoke, string_length, object_unbox);
     enableArenaSurrenderButton(asms, n,
-        assembly_get_image, class_from_name, class_get_name, class_get_type, type_get_object,
+        assembly_get_image, class_from_name, class_get_name, class_get_parent, class_get_type, type_get_object,
         class_get_field_from_name, type_get_type, field_get_value,
         object_get_class, class_get_method_from_name,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
-        runtime_invoke, object_unbox);
+        runtime_invoke, string_new, object_unbox);
     syncUnityCurrentPet(asms, n,
         assembly_get_image, class_from_name, class_get_method_from_name,
         runtime_invoke, object_unbox);
