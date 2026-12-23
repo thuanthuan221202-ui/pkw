@@ -19,6 +19,7 @@ static int activeClientFd = -1;
 #if TARGET_OS_IOS
 static NSBundle *gUnityFramework;
 static int32_t gLastSyncedPetId = 0;
+static volatile int32_t gArenaPatchTicks = 0;
 #endif
 static BOOL localCacheReady;
 static void note(NSString *event) {
@@ -172,8 +173,18 @@ static BOOL callEngine(int fd, JSContext *ctx, NSDictionary *msg, double *due) {
         if (!sendPacket(fd,packet)) {note(@"Local write failed");return NO;}
         sent+=packet.length;
     }
-    if([result[@"marker"] length])
-        note([NSString stringWithFormat:@"%@ (%lu raw bytes)",result[@"marker"],(unsigned long)sent]);
+    if([result[@"marker"] length]){
+        NSString *mk = result[@"marker"];
+        note([NSString stringWithFormat:@"%@ (%lu raw bytes)",mk,(unsigned long)sent]);
+#if TARGET_OS_IOS
+        if ([mk hasPrefix:@"Game command InitGameArenaPVP"] ||
+            [mk hasPrefix:@"Game command StartGame"]) {
+            @synchronized(saveURL) { gArenaPatchTicks = 16; }
+        } else if ([mk hasPrefix:@"Game command ExitRoom"]) {
+            @synchronized(saveURL) { gArenaPatchTicks = 0; }
+        }
+#endif
+    }
     return YES;
 }
 static BOOL drainFrames(int fd, JSContext *ctx, NSMutableData *pending, double *due) {
@@ -341,7 +352,7 @@ static int startUnity(int argc,char **argv) {
              queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *event) {
             if(activeWindow())localGameSettings(framework, defaults);
         }];
-        [NSTimer scheduledTimerWithTimeInterval:0.75 repeats:YES block:^(NSTimer *timer) {
+        [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
             installPanel();
             if(!activeWindow())return;
             localGameSettings(framework, defaults);
@@ -367,7 +378,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v13 POKIHIHI (364)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v14 POKIHIHI (365)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);

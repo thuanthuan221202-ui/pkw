@@ -290,7 +290,8 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
 // Match PC Client-XL patch (0x3594e1: limitCard = 5000000): unlock unlimited per-match uses on
 // Arena support cards WITHOUT touching CardManager.allowCardSupportInTurn (so Unity's native
 // 1-support-card-per-turn rule stays intact on every turn!).
-static BOOL unlockArenaBuffCards(void **asms, size_t n,
+// Returns: >0 = number of support cards patched this tick, 0 = support cards seen & already unlocked, -1 = not found yet.
+static int32_t unlockArenaBuffCards(void **asms, size_t n,
     void *(*assembly_get_image)(void *),
     void *(*class_from_name)(void *, const char *, const char *),
     void *(*class_get_type)(void *),
@@ -311,40 +312,40 @@ static BOOL unlockArenaBuffCards(void **asms, size_t n,
     int32_t (*string_length)(void *),
     void *(*object_unbox)(void *)) {
     static BOOL unlockedLogged = NO;
-    if (!class_get_type || !type_get_object || !field_get_value || !field_set_value || !object_unbox) return NO;
+    if (!class_get_type || !type_get_object || !field_get_value || !field_set_value || !object_unbox) return -1;
     void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
     void *cardCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "Card");
-    if (!uObjCls || !cardCls) return NO;
+    if (!uObjCls || !cardCls) return -1;
 
     void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
-    if (!findObjs) return NO;
+    if (!findObjs) return -1;
 
     void *cardTypeObj = type_get_object(class_get_type(cardCls));
-    if (!cardTypeObj) return NO;
+    if (!cardTypeObj) return -1;
     void *fargs[] = { cardTypeObj }, *ferr = NULL;
     void *arr = runtime_invoke(findObjs, NULL, fargs, &ferr);
-    if (ferr || !arr) return NO;
+    if (ferr || !arr) return -1;
 
     void *sysArrCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "System", "Array");
     void *arrCls = sysArrCls ? sysArrCls : object_get_class(arr);
     void *getLen = arrCls ? class_get_method_from_name(arrCls, "get_Length", 0) : NULL;
     void *getVal = arrCls ? findSingleParamMethod(arrCls, "GetValue", 0x08, -1,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type) : NULL;
-    if (!getLen || !getVal) return NO;
+    if (!getLen || !getVal) return -1;
 
     void *lerr = NULL;
     void *lenBox = runtime_invoke(getLen, arr, NULL, &lerr);
-    if (lerr || !lenBox) return NO;
+    if (lerr || !lenBox) return -1;
     int32_t count = *(int32_t *)object_unbox(lenBox);
-    if (count <= 0 || count > 64) return NO;
+    if (count <= 0 || count > 64) return -1;
 
     void *fLimit = class_get_field_from_name(cardCls, "limitCard");
     void *fSlotKey = class_get_field_from_name(cardCls, "SlotKey");
     void *fMana = class_get_field_from_name(cardCls, "ManaCost");
     void *fAngry = class_get_field_from_name(cardCls, "AngryCost");
     void *fFusion = class_get_field_from_name(cardCls, "FusionId");
-    if (!fLimit || type_get_type(field_get_type(fLimit)) != 0x08) return NO;
+    if (!fLimit || type_get_type(field_get_type(fLimit)) != 0x08) return -1;
 
     int32_t patched = 0;
     int32_t supportSeen = 0;
@@ -377,7 +378,7 @@ static BOOL unlockArenaBuffCards(void **asms, size_t n,
         note([NSString stringWithFormat:@"Arena support cards unlocked (%d cards -> 5000000, 1/turn intact)", patched]);
         unlockedLogged = YES;
     }
-    return supportSeen > 0;
+    return supportSeen > 0 ? patched : -1;
 }
 
 // Re-enable the native Surrender button ("ButtonSur" / btnSurrender) in Arena PVP.
@@ -577,26 +578,6 @@ static BOOL reloadUnitySceneZero(NSBundle *framework) {
     return NO;
 }
 
-// O(1) active Unity scene handle lookup (zero scene-graph traversal, zero FindObjectsOfType).
-static int32_t getActiveSceneHandle(void **asms, size_t n,
-    void *(*assembly_get_image)(void *),
-    void *(*class_from_name)(void *, const char *, const char *),
-    void *(*class_get_method_from_name)(void *, const char *, int),
-    void *(*runtime_invoke)(void *, void *, void **, void **),
-    void *(*object_unbox)(void *)) {
-    static void *cachedGetActive = NULL;
-    if (!object_unbox) return 0;
-    if (!cachedGetActive) {
-        void *smCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine.SceneManagement", "SceneManager");
-        if (smCls) cachedGetActive = class_get_method_from_name(smCls, "GetActiveScene", 0);
-    }
-    if (!cachedGetActive) return 0;
-    void *err = NULL;
-    void *boxed = runtime_invoke(cachedGetActive, NULL, NULL, &err);
-    if (err || !boxed) return 0;
-    return *(int32_t *)object_unbox(boxed);
-}
-
 static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     static int tries, success;
     static BOOL apiResolved = NO;
@@ -638,10 +619,6 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     static void *cachedHostField = NULL;
     static void *cachedPortField = NULL;
     static void *cachedUserInfoGetPid = NULL;
-    static int32_t lastSceneHandle = -1;
-    static int sceneTicks = 0;
-    static BOOL cardsPatchedInScene = NO;
-    static BOOL surrenderPatchedInScene = NO;
 
     tries++;
     if (!apiResolved) {
@@ -726,40 +703,47 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
         runtime_invoke, string_new);
 
-    // Track Unity active scene transitions so FindObjectsOfType / GameObject.Find ONLY run
-    // once when entering a new scene — ZERO main-thread scene scans during normal Lobby or Battle frames!
-    int32_t curScene = getActiveSceneHandle(asms, n, assembly_get_image, class_from_name,
-        class_get_method_from_name, runtime_invoke, object_unbox);
-    if (curScene != lastSceneHandle) {
-        lastSceneHandle = curScene;
-        sceneTicks = 0;
-        cardsPatchedInScene = NO;
-        surrenderPatchedInScene = NO;
+    // Event-driven battle patching: ONLY runs when LocalEngine signals InitGameArenaPVP / StartGame / StartGameComplete!
+    // Guarantees 100% reliable ButtonSur + 5000000 card unlock on EVERY Arena match, while doing
+    // ZERO FindObjectsOfType / ZERO GameObject.Find calls during Lobby, Upgrade, Events, and mid-battle!
+    static int32_t cleanCardTicks = 0;
+    static BOOL surrenderDoneForBattle = NO;
+    int32_t ticksLeft = 0;
+    @synchronized(saveURL) {
+        ticksLeft = gArenaPatchTicks;
+        if (ticksLeft >= 16) {
+            cleanCardTicks = 0;
+            surrenderDoneForBattle = NO;
+        }
+        if (gArenaPatchTicks > 0) gArenaPatchTicks--;
     }
-    sceneTicks++;
-
-    if ((!cardsPatchedInScene || !surrenderPatchedInScene) && sceneTicks <= 6) {
-        if (!surrenderPatchedInScene) {
-            // Only allow FindObjectsOfType fallback on tick 2 & 4 (not every tick, never after tick 6!)
-            BOOL allowFallback = (sceneTicks == 2 || sceneTicks == 4);
-            if (enableArenaSurrenderButton(asms, n, allowFallback,
+    if (ticksLeft > 0) {
+        if (!surrenderDoneForBattle) {
+            if (enableArenaSurrenderButton(asms, n, YES,
                 assembly_get_image, class_from_name, class_get_name, class_get_parent, class_get_type, type_get_object,
                 class_get_field_from_name, type_get_type, field_get_value,
                 object_get_class, class_get_method_from_name,
                 class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
                 runtime_invoke, string_new, object_unbox)) {
-                surrenderPatchedInScene = YES;
+                surrenderDoneForBattle = YES;
             }
         }
-        // Only scan Card objects when we are in a battle scene (ButtonSur/battle detected) or on tick 1-2 of a new scene!
-        if (!cardsPatchedInScene && (surrenderPatchedInScene || sceneTicks <= 2)) {
-            if (unlockArenaBuffCards(asms, n,
-                assembly_get_image, class_from_name, class_get_type, type_get_object,
-                class_get_field_from_name, field_get_type, type_get_type,
-                field_get_value, field_set_value, object_get_class, class_get_method_from_name,
-                class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
-                runtime_invoke, string_length, object_unbox)) {
-                cardsPatchedInScene = YES;
+        int32_t cardRes = unlockArenaBuffCards(asms, n,
+            assembly_get_image, class_from_name, class_get_type, type_get_object,
+            class_get_field_from_name, field_get_type, type_get_type,
+            field_get_value, field_set_value, object_get_class, class_get_method_from_name,
+            class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
+            runtime_invoke, string_length, object_unbox);
+        if (cardRes == 0) {
+            cleanCardTicks++;
+        } else {
+            cleanCardTicks = 0;
+        }
+        // Once ButtonSur is enabled AND all support cards have stayed >= 5000000 for 2 consecutive ticks,
+        // stop all scanning for the entire rest of the battle!
+        if (surrenderDoneForBattle && cleanCardTicks >= 2) {
+            @synchronized(saveURL) {
+                if (gArenaPatchTicks < 15) gArenaPatchTicks = 0;
             }
         }
     }
