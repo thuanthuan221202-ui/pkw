@@ -290,7 +290,7 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
 // Match PC Client-XL patch (0x3594e1: limitCard = 5000000): unlock unlimited per-match uses on
 // Arena support cards WITHOUT touching CardManager.allowCardSupportInTurn (so Unity's native
 // 1-support-card-per-turn rule stays intact on every turn!).
-static void unlockArenaBuffCards(void **asms, size_t n,
+static BOOL unlockArenaBuffCards(void **asms, size_t n,
     void *(*assembly_get_image)(void *),
     void *(*class_from_name)(void *, const char *, const char *),
     void *(*class_get_type)(void *),
@@ -311,42 +311,43 @@ static void unlockArenaBuffCards(void **asms, size_t n,
     int32_t (*string_length)(void *),
     void *(*object_unbox)(void *)) {
     static BOOL unlockedLogged = NO;
-    if (!class_get_type || !type_get_object || !field_get_value || !field_set_value || !object_unbox) return;
+    if (!class_get_type || !type_get_object || !field_get_value || !field_set_value || !object_unbox) return NO;
     void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
     void *cardCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "Card");
-    if (!uObjCls || !cardCls) return;
+    if (!uObjCls || !cardCls) return NO;
 
     void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
-    if (!findObjs) return;
+    if (!findObjs) return NO;
 
     void *cardTypeObj = type_get_object(class_get_type(cardCls));
-    if (!cardTypeObj) return;
+    if (!cardTypeObj) return NO;
     void *fargs[] = { cardTypeObj }, *ferr = NULL;
     void *arr = runtime_invoke(findObjs, NULL, fargs, &ferr);
-    if (ferr || !arr) return;
+    if (ferr || !arr) return NO;
 
     void *sysArrCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "System", "Array");
     void *arrCls = sysArrCls ? sysArrCls : object_get_class(arr);
     void *getLen = arrCls ? class_get_method_from_name(arrCls, "get_Length", 0) : NULL;
     void *getVal = arrCls ? findSingleParamMethod(arrCls, "GetValue", 0x08, -1,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type) : NULL;
-    if (!getLen || !getVal) return;
+    if (!getLen || !getVal) return NO;
 
     void *lerr = NULL;
     void *lenBox = runtime_invoke(getLen, arr, NULL, &lerr);
-    if (lerr || !lenBox) return;
+    if (lerr || !lenBox) return NO;
     int32_t count = *(int32_t *)object_unbox(lenBox);
-    if (count <= 0 || count > 64) return;
+    if (count <= 0 || count > 64) return NO;
 
     void *fLimit = class_get_field_from_name(cardCls, "limitCard");
     void *fSlotKey = class_get_field_from_name(cardCls, "SlotKey");
     void *fMana = class_get_field_from_name(cardCls, "ManaCost");
     void *fAngry = class_get_field_from_name(cardCls, "AngryCost");
     void *fFusion = class_get_field_from_name(cardCls, "FusionId");
-    if (!fLimit || type_get_type(field_get_type(fLimit)) != 0x08) return;
+    if (!fLimit || type_get_type(field_get_type(fLimit)) != 0x08) return NO;
 
     int32_t patched = 0;
+    int32_t supportSeen = 0;
     for (int32_t i = 0; i < count; i++) {
         void *gargs[] = { &i }, *gerr = NULL;
         void *card = runtime_invoke(getVal, arr, gargs, &gerr);
@@ -363,23 +364,27 @@ static void unlockArenaBuffCards(void **asms, size_t n,
             hasSlot = sk && string_length(sk) > 0;
         }
         BOOL isSupport = (mana == 0 && angry == 0 && fusion == 0) || hasSlot;
-        if (isSupport && lim < 5000000) {
-            int32_t big = 5000000;
-            field_set_value(card, fLimit, &big);
-            patched++;
+        if (isSupport) {
+            supportSeen++;
+            if (lim < 5000000) {
+                int32_t big = 5000000;
+                field_set_value(card, fLimit, &big);
+                patched++;
+            }
         }
     }
     if (patched > 0 && !unlockedLogged) {
         note([NSString stringWithFormat:@"Arena support cards unlocked (%d cards -> 5000000, 1/turn intact)", patched]);
         unlockedLogged = YES;
     }
+    return supportSeen > 0;
 }
 
 // Re-enable the native Surrender button ("ButtonSur" / btnSurrender) in Arena PVP.
 // level2 attaches GameMainBoss (subclass of GameMain) whose Start() hides ButtonSur in ArenaPVP
 // even though OnSurrender_Editor & server Surrender work natively.
-// Uses BOTH direct scene-graph lookup (ButtonChat -> SafeArea -> ButtonSur) and GameMain/GameMainBoss/ServerGameLogic fallback.
-static void enableArenaSurrenderButton(void **asms, size_t n,
+// Uses direct scene-graph lookup (ButtonChat -> SafeArea -> ButtonSur) and gated fallback only on battle entry.
+static BOOL enableArenaSurrenderButton(void **asms, size_t n, BOOL allowSlowFallback,
     void *(*assembly_get_image)(void *),
     void *(*class_from_name)(void *, const char *, const char *),
     const char *(*class_get_name)(void *),
@@ -400,19 +405,18 @@ static void enableArenaSurrenderButton(void **asms, size_t n,
     void *(*string_new)(const char *),
     void *(*object_unbox)(void *)) {
     static void *lastLoggedGo = NULL;
-    if (!object_unbox) return;
+    if (!object_unbox) return NO;
     void *goCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "GameObject");
     void *compCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Component");
     void *tfCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Transform");
-    if (!goCls) return;
+    if (!goCls) return NO;
 
     void *getGameObj = compCls ? class_get_method_from_name(compCls, "get_gameObject", 0) : NULL;
     void *getActiveSelf = class_get_method_from_name(goCls, "get_activeSelf", 0);
     void *setActive = class_get_method_from_name(goCls, "SetActive", 1);
-    if (!getActiveSelf || !setActive) return;
+    if (!getActiveSelf || !setActive) return NO;
 
     // Route 1: Direct scene-graph lookup via active sibling "ButtonChat" -> parent ("SafeArea") -> Find("ButtonSur").
-    // Transform.Find locates inactive children reliably regardless of MonoBehaviour inheritance.
     if (tfCls && getGameObj && string_new) {
         void *goFind = findSingleParamMethod(goCls, "Find", 0x0e, -1,
             class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
@@ -448,7 +452,7 @@ static void enableArenaSurrenderButton(void **asms, size_t n,
                                     lastLoggedGo = surGo;
                                 }
                             }
-                            return;
+                            return YES;
                         }
                     }
                 }
@@ -456,13 +460,15 @@ static void enableArenaSurrenderButton(void **asms, size_t n,
         }
     }
 
-    // Route 2: Fallback via FindObjectsOfType on GameMain / GameMainBoss / ServerGameLogic -> btnSurrender field.
-    if (!class_get_type || !type_get_object || !field_get_value) return;
+    if (!allowSlowFallback) return NO;
+
+    // Route 2: Gated fallback via FindObjectsOfType ONLY on initial battle scene ticks (never polled in Lobby!).
+    if (!class_get_type || !type_get_object || !field_get_value) return NO;
     void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
-    if (!uObjCls) return;
+    if (!uObjCls) return NO;
     void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
-    if (!findObjs) return;
+    if (!findObjs) return NO;
 
     void *sysArrCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "System", "Array");
     const char *classNames[] = { "GameMainBoss", "GameMain", "ServerGameLogic" };
@@ -524,28 +530,10 @@ static void enableArenaSurrenderButton(void **asms, size_t n,
                     lastLoggedGo = go;
                 }
             }
+            return YES;
         }
     }
-}
-
-// Keep LocalEngine store.data.pid synchronized with Unity's static UserInfo.CurrentPetId
-// so Arena SearchArenaPVP always launches with the pet selected in UI even on fresh launch.
-static void syncUnityCurrentPet(void **asms, size_t n,
-    void *(*assembly_get_image)(void *),
-    void *(*class_from_name)(void *, const char *, const char *),
-    void *(*class_get_method_from_name)(void *, const char *, int),
-    void *(*runtime_invoke)(void *, void *, void **, void **),
-    void *(*object_unbox)(void *)) {
-    if (!object_unbox) return;
-    void *uiCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "UserInfo");
-    if (!uiCls) return;
-    void *getPid = class_get_method_from_name(uiCls, "get_CurrentPetId", 0);
-    if (!getPid) return;
-    void *err = NULL;
-    void *boxed = runtime_invoke(getPid, NULL, NULL, &err);
-    if (err || !boxed) return;
-    int32_t pid = *(int32_t *)object_unbox(boxed);
-    if (pid > 0) syncClientPet(pid);
+    return NO;
 }
 
 // Reload Unity scene 0 (Login/Bootstrap) on the main thread so switching/creating a profile
@@ -589,91 +577,146 @@ static BOOL reloadUnitySceneZero(NSBundle *framework) {
     return NO;
 }
 
+// O(1) active Unity scene handle lookup (zero scene-graph traversal, zero FindObjectsOfType).
+static int32_t getActiveSceneHandle(void **asms, size_t n,
+    void *(*assembly_get_image)(void *),
+    void *(*class_from_name)(void *, const char *, const char *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*runtime_invoke)(void *, void *, void **, void **),
+    void *(*object_unbox)(void *)) {
+    static void *cachedGetActive = NULL;
+    if (!object_unbox) return 0;
+    if (!cachedGetActive) {
+        void *smCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine.SceneManagement", "SceneManager");
+        if (smCls) cachedGetActive = class_get_method_from_name(smCls, "GetActiveScene", 0);
+    }
+    if (!cachedGetActive) return 0;
+    void *err = NULL;
+    void *boxed = runtime_invoke(cachedGetActive, NULL, NULL, &err);
+    if (err || !boxed) return 0;
+    return *(int32_t *)object_unbox(boxed);
+}
+
 static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     static int tries, success;
+    static BOOL apiResolved = NO;
+    static void *(*thread_current)(void);
+    static void *(*domain_get)(void);
+    static void **(*domain_get_assemblies)(void *, size_t *);
+    static void *(*assembly_get_image)(void *);
+    static const char *(*image_get_name)(void *);
+    static void *(*class_from_name)(void *, const char *, const char *);
+    static void *(*class_from_type)(void *);
+    static const char *(*class_get_name)(void *);
+    static void *(*class_get_field_from_name)(void *, const char *);
+    static unsigned (*field_get_flags)(void *);
+    static void *(*field_get_type)(void *);
+    static int (*type_get_type)(void *);
+    static void (*field_static_get_value)(void *, void *);
+    static void (*field_static_set_value)(void *, void *);
+    static void *(*field_get_object)(void *, void *);
+    static void *(*object_get_class)(void *);
+    static void *(*class_get_method_from_name)(void *, const char *, int);
+    static void *(*runtime_invoke)(void *, void *, void **, void **);
+    static void *(*string_new)(const char *);
+    static int32_t (*string_length)(void *);
+    static const uint16_t *(*string_chars)(void *);
+    static void (*runtime_class_init)(void *);
+    static void *(*object_new)(void *);
+    static void *(*class_get_type)(void *);
+    static void *(*type_get_object)(void *);
+    static void (*field_get_value)(void *, void *, void *);
+    static void (*field_set_value)(void *, void *, void *);
+    static void *(*class_get_methods)(void *, void **);
+    static const char *(*method_get_name)(void *);
+    static uint32_t (*method_get_param_count)(void *);
+    static void *(*method_get_param)(void *, uint32_t);
+    static void *(*method_get_return_type)(void *);
+    static void *(*object_unbox)(void *);
+    static void *(*class_get_parent)(void *);
+    static void *cachedGameStaticCls = NULL;
+    static void *cachedHostField = NULL;
+    static void *cachedPortField = NULL;
+    static void *cachedUserInfoGetPid = NULL;
+    static int32_t lastSceneHandle = -1;
+    static int sceneTicks = 0;
+    static BOOL cardsPatchedInScene = NO;
+    static BOOL surrenderPatchedInScene = NO;
+
     tries++;
-    CFBundleRef lib = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)framework.bundleIdentifier);
-    if (!lib) { if(tries==3)note(@"Unity bundle not ready");return NO; }
-#define API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn)); if (!fn) { if(tries==3)note(@"Unity API unavailable");return NO; }
-#define OPT_API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn));
-    API(void *,thread_current,(void))
-    API(void *,domain_get,(void))
-    API(void **,domain_get_assemblies,(void *,size_t *))
-    API(void *,assembly_get_image,(void *))
-    API(const char *,image_get_name,(void *))
-    API(void *,class_from_name,(void *,const char *,const char *))
-    API(void *,class_from_type,(void *))
-    API(const char *,class_get_name,(void *))
-    API(void *,class_get_field_from_name,(void *,const char *))
-    API(unsigned,field_get_flags,(void *))
-    API(void *,field_get_type,(void *))
-    API(int,type_get_type,(void *))
-    API(void,field_static_get_value,(void *,void *))
-    API(void,field_static_set_value,(void *,void *))
-    API(void *,field_get_object,(void *,void *))
-    API(void *,object_get_class,(void *))
-    API(void *,class_get_method_from_name,(void *,const char *,int))
-    API(void *,runtime_invoke,(void *,void *,void **,void **))
-    API(void *,string_new,(const char *))
-    API(int32_t,string_length,(void *))
-    API(const uint16_t *,string_chars,(void *))
-    OPT_API(void,runtime_class_init,(void *))
-    OPT_API(void *,object_new,(void *))
-    OPT_API(void *,class_get_type,(void *))
-    OPT_API(void *,type_get_object,(void *))
-    OPT_API(void,field_get_value,(void *,void *,void *))
-    OPT_API(void,field_set_value,(void *,void *,void *))
-    OPT_API(void *,class_get_methods,(void *,void **))
-    OPT_API(const char *,method_get_name,(void *))
-    OPT_API(uint32_t,method_get_param_count,(void *))
-    OPT_API(void *,method_get_param,(void *,uint32_t))
-    OPT_API(void *,method_get_return_type,(void *))
-    OPT_API(void *,object_unbox,(void *))
-    OPT_API(void *,class_get_parent,(void *))
-#undef API
-#undef OPT_API
-    if (!thread_current())return NO;
-    void *domain=domain_get();
-    if(!domain)return NO;
-    size_t n=0;
-    void **asms=domain_get_assemblies(domain,&n);
-    if (!asms || !n || n>4096)return NO;
-    void *cls=NULL;
-    for (size_t i=0;i<n;i++) {
-        void *image=assembly_get_image(asms[i]);
-        if(!image)continue;
-        const char *file=image_get_name(image);
-        if(!file || strcmp(file,"Assembly-CSharp.dll"))continue;
-        cls=class_from_name(image,"","GameStatic");
-        if(cls)break;
+    if (!apiResolved) {
+        CFBundleRef lib = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)framework.bundleIdentifier);
+        if (!lib) { if(tries==3)note(@"Unity bundle not ready");return NO; }
+#define LOAD_API(fn) fn = CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn)); if (!fn) { if(tries==3)note(@"Unity API unavailable");return NO; }
+#define LOAD_OPT(fn) fn = CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn));
+        LOAD_API(thread_current); LOAD_API(domain_get); LOAD_API(domain_get_assemblies);
+        LOAD_API(assembly_get_image); LOAD_API(image_get_name); LOAD_API(class_from_name);
+        LOAD_API(class_from_type); LOAD_API(class_get_name); LOAD_API(class_get_field_from_name);
+        LOAD_API(field_get_flags); LOAD_API(field_get_type); LOAD_API(type_get_type);
+        LOAD_API(field_static_get_value); LOAD_API(field_static_set_value); LOAD_API(field_get_object);
+        LOAD_API(object_get_class); LOAD_API(class_get_method_from_name); LOAD_API(runtime_invoke);
+        LOAD_API(string_new); LOAD_API(string_length); LOAD_API(string_chars);
+        LOAD_OPT(runtime_class_init); LOAD_OPT(object_new); LOAD_OPT(class_get_type);
+        LOAD_OPT(type_get_object); LOAD_OPT(field_get_value); LOAD_OPT(field_set_value);
+        LOAD_OPT(class_get_methods); LOAD_OPT(method_get_name); LOAD_OPT(method_get_param_count);
+        LOAD_OPT(method_get_param); LOAD_OPT(method_get_return_type); LOAD_OPT(object_unbox);
+        LOAD_OPT(class_get_parent);
+#undef LOAD_API
+#undef LOAD_OPT
+        apiResolved = YES;
     }
-    if(!cls){if(tries==3)note(@"Game config class unavailable");return NO;}
-    void *host=class_get_field_from_name(cls,"IP");
-    void *port=class_get_field_from_name(cls,"Port");
-    if(!host || !port || (field_get_flags(host)&0x70)!=0x10 || (field_get_flags(port)&0x70)!=0x10 ||
-       type_get_type(field_get_type(host))!=0x0e || type_get_type(field_get_type(port))!=0x08) {
-        if(tries==3)note(@"Game config schema mismatch");
+    if (!thread_current()) return NO;
+    void *domain = domain_get();
+    if (!domain) return NO;
+    size_t n = 0;
+    void **asms = domain_get_assemblies(domain, &n);
+    if (!asms || !n || n > 4096) return NO;
+
+    if (!cachedGameStaticCls) {
+        for (size_t i = 0; i < n; i++) {
+            void *image = assembly_get_image(asms[i]);
+            if (!image) continue;
+            const char *file = image_get_name(image);
+            if (!file || strcmp(file, "Assembly-CSharp.dll")) continue;
+            cachedGameStaticCls = class_from_name(image, "", "GameStatic");
+            void *uiCls = class_from_name(image, "", "UserInfo");
+            if (uiCls) cachedUserInfoGetPid = class_get_method_from_name(uiCls, "get_CurrentPetId", 0);
+            if (cachedGameStaticCls) break;
+        }
+    }
+    void *cls = cachedGameStaticCls;
+    if (!cls) { if(tries==3)note(@"Game config class unavailable"); return NO; }
+    if (!cachedHostField || !cachedPortField) {
+        cachedHostField = class_get_field_from_name(cls, "IP");
+        cachedPortField = class_get_field_from_name(cls, "Port");
+    }
+    void *host = cachedHostField;
+    void *port = cachedPortField;
+    if (!host || !port || (field_get_flags(host)&0x70)!=0x10 || (field_get_flags(port)&0x70)!=0x10 ||
+        type_get_type(field_get_type(host))!=0x0e || type_get_type(field_get_type(port))!=0x08) {
+        if (tries==3) note(@"Game config schema mismatch");
         return NO;
     }
     static const uint16_t local[]={'1','2','7','.','0','.','0','.','1'};
-    void *name=NULL; int32_t value=0;
-    field_static_get_value(host,&name);
-    field_static_get_value(port,&value);
-    if(!name || string_length(name)!=9 || memcmp(string_chars(name),local,sizeof(local)) || value!=19011){
-        if (!success && tries<=3)note(@"Selecting offline game endpoint");
-        void *property=field_get_object(host,cls);
-        void *setter=property?class_get_method_from_name(object_get_class(property),"SetValue",2):NULL;
-        if (!setter){if(tries==3)note(@"Missing managed field setter");return NO;}
-        void *ip=string_new("127.0.0.1");
-        if(!ip)return NO;
-        int32_t p=19011;
-        void *args[]={NULL,ip},*error=NULL;
-        runtime_invoke(setter,property,args,&error);
-        if(error){if(tries==3)note(@"Endpoint assignment rejected");return NO;}
-        field_static_set_value(port,&p);
-        field_static_get_value(host,&name);
-        field_static_get_value(port,&value);
+    void *name = NULL; int32_t value = 0;
+    field_static_get_value(host, &name);
+    field_static_get_value(port, &value);
+    if (!name || string_length(name)!=9 || memcmp(string_chars(name),local,sizeof(local)) || value!=19011) {
+        if (!success && tries<=3) note(@"Selecting offline game endpoint");
+        void *property = field_get_object(host, cls);
+        void *setter = property ? class_get_method_from_name(object_get_class(property), "SetValue", 2) : NULL;
+        if (!setter) { if(tries==3)note(@"Missing managed field setter"); return NO; }
+        void *ip = string_new("127.0.0.1");
+        if (!ip) return NO;
+        int32_t p = 19011;
+        void *args[] = { NULL, ip }, *error = NULL;
+        runtime_invoke(setter, property, args, &error);
+        if (error) { if(tries==3)note(@"Endpoint assignment rejected"); return NO; }
+        field_static_set_value(port, &p);
+        field_static_get_value(host, &name);
+        field_static_get_value(port, &value);
     }
+
     applyStaticConfigFields(asms, n, cls, defaults,
         assembly_get_image, class_from_name, class_from_type, class_get_name,
         runtime_class_init, object_new, type_get_object,
@@ -682,23 +725,57 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
         field_get_object, object_get_class, class_get_method_from_name,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
         runtime_invoke, string_new);
-    unlockArenaBuffCards(asms, n,
-        assembly_get_image, class_from_name, class_get_type, type_get_object,
-        class_get_field_from_name, field_get_type, type_get_type,
-        field_get_value, field_set_value, object_get_class, class_get_method_from_name,
-        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
-        runtime_invoke, string_length, object_unbox);
-    enableArenaSurrenderButton(asms, n,
-        assembly_get_image, class_from_name, class_get_name, class_get_parent, class_get_type, type_get_object,
-        class_get_field_from_name, type_get_type, field_get_value,
-        object_get_class, class_get_method_from_name,
-        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
-        runtime_invoke, string_new, object_unbox);
-    syncUnityCurrentPet(asms, n,
-        assembly_get_image, class_from_name, class_get_method_from_name,
-        runtime_invoke, object_unbox);
-    BOOL ok=name && string_length(name)==9 && !memcmp(string_chars(name),local,sizeof(local)) && value==19011;
-    if(!success && ok)note(@"Unity endpoint verified 127.0.0.1 port 19011");
-    success=ok;
+
+    // Track Unity active scene transitions so FindObjectsOfType / GameObject.Find ONLY run
+    // once when entering a new scene — ZERO main-thread scene scans during normal Lobby or Battle frames!
+    int32_t curScene = getActiveSceneHandle(asms, n, assembly_get_image, class_from_name,
+        class_get_method_from_name, runtime_invoke, object_unbox);
+    if (curScene != lastSceneHandle) {
+        lastSceneHandle = curScene;
+        sceneTicks = 0;
+        cardsPatchedInScene = NO;
+        surrenderPatchedInScene = NO;
+    }
+    sceneTicks++;
+
+    if ((!cardsPatchedInScene || !surrenderPatchedInScene) && sceneTicks <= 6) {
+        if (!surrenderPatchedInScene) {
+            // Only allow FindObjectsOfType fallback on tick 2 & 4 (not every tick, never after tick 6!)
+            BOOL allowFallback = (sceneTicks == 2 || sceneTicks == 4);
+            if (enableArenaSurrenderButton(asms, n, allowFallback,
+                assembly_get_image, class_from_name, class_get_name, class_get_parent, class_get_type, type_get_object,
+                class_get_field_from_name, type_get_type, field_get_value,
+                object_get_class, class_get_method_from_name,
+                class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
+                runtime_invoke, string_new, object_unbox)) {
+                surrenderPatchedInScene = YES;
+            }
+        }
+        // Only scan Card objects when we are in a battle scene (ButtonSur/battle detected) or on tick 1-2 of a new scene!
+        if (!cardsPatchedInScene && (surrenderPatchedInScene || sceneTicks <= 2)) {
+            if (unlockArenaBuffCards(asms, n,
+                assembly_get_image, class_from_name, class_get_type, type_get_object,
+                class_get_field_from_name, field_get_type, type_get_type,
+                field_get_value, field_set_value, object_get_class, class_get_method_from_name,
+                class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
+                runtime_invoke, string_length, object_unbox)) {
+                cardsPatchedInScene = YES;
+            }
+        }
+    }
+
+    // Ultra-lightweight O(1) static int read for UserInfo.CurrentPetId (no assembly scan)
+    if (cachedUserInfoGetPid && object_unbox) {
+        void *err = NULL;
+        void *boxed = runtime_invoke(cachedUserInfoGetPid, NULL, NULL, &err);
+        if (!err && boxed) {
+            int32_t pid = *(int32_t *)object_unbox(boxed);
+            if (pid > 0) syncClientPet(pid);
+        }
+    }
+
+    BOOL ok = name && string_length(name)==9 && !memcmp(string_chars(name),local,sizeof(local)) && value==19011;
+    if (!success && ok) note(@"Unity endpoint verified 127.0.0.1 port 19011");
+    success = ok;
     return ok;
 }
