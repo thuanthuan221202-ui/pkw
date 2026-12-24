@@ -596,6 +596,244 @@ static BOOL reloadUnitySceneZero(NSBundle *framework) {
     return NO;
 }
 
+// Safely invoke a static Unity Action / Action<int> / Action<long> delegate field on UserInfo
+// to immediately refresh Home HUD counters without ever dropping the SFS2X TCP connection.
+static void invokeStaticActionIfPresent(void *uiCls, const char *delegateFieldName, BOOL hasIntArg, int32_t intArg, BOOL hasLongArg, int64_t longArg,
+    void *(*class_get_field_from_name)(void *, const char *),
+    void (*field_static_get_value)(void *, void *),
+    void *(*object_get_class)(void *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*method_get_param)(void *, uint32_t),
+    int (*type_get_type)(void *),
+    void *(*runtime_invoke)(void *, void *, void **, void **)) {
+    if (!uiCls || !delegateFieldName) return;
+    void *f = class_get_field_from_name(uiCls, delegateFieldName);
+    if (!f) return;
+    void *delObj = NULL;
+    field_static_get_value(f, &delObj);
+    if (!delObj) return;
+    void *delCls = object_get_class(delObj);
+    if (!delCls) return;
+    void *m0 = class_get_method_from_name(delCls, "Invoke", 0);
+    if (m0) {
+        void *err = NULL;
+        runtime_invoke(m0, delObj, NULL, &err);
+        return;
+    }
+    void *m1 = class_get_method_from_name(delCls, "Invoke", 1);
+    if (m1 && method_get_param && type_get_type) {
+        void *p0 = method_get_param(m1, 0);
+        int pt = p0 ? type_get_type(p0) : 0;
+        void *err = NULL;
+        if (pt == 0x08 && hasIntArg) {
+            int32_t v = intArg;
+            void *args[] = { &v };
+            runtime_invoke(m1, delObj, args, &err);
+        } else if (pt == 0x0a && hasLongArg) {
+            int64_t v = longArg;
+            void *args[] = { &v };
+            runtime_invoke(m1, delObj, args, &err);
+        }
+    }
+}
+
+// Live-sync Admin Panel edits (top-up, gold, gold_star, energy, exp, stones, node) into Unity's
+// UserInfo on the main thread WITHOUT disconnecting TCP or triggering "Mất kết nối"!
+static void applyLiveSyncToUnity(NSBundle *framework, NSDictionary *sync) {
+    if (!framework || ![sync isKindOfClass:NSDictionary.class] || !sync.count) return;
+    CFBundleRef lib = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)framework.bundleIdentifier);
+    if (!lib) return;
+#define API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn)); if (!fn) return;
+    API(void *,thread_current,(void))
+    API(void *,domain_get,(void))
+    API(void **,domain_get_assemblies,(void *,size_t *))
+    API(void *,assembly_get_image,(void *))
+    API(void *,class_from_name,(void *,const char *,const char *))
+    API(void *,class_get_field_from_name,(void *,const char *))
+    API(void *,field_get_type,(void *))
+    API(int,type_get_type,(void *))
+    API(void,field_static_get_value,(void *,void *))
+    API(void,field_static_set_value,(void *,void *))
+    API(void *,object_get_class,(void *))
+    API(void *,class_get_method_from_name,(void *,const char *,int))
+    API(void *,method_get_param,(void *,uint32_t))
+    API(void *,runtime_invoke,(void *,void *,void **,void **))
+#undef API
+    if (!thread_current()) return;
+    void *domain = domain_get();
+    if (!domain) return;
+    size_t n = 0;
+    void **asms = domain_get_assemblies(domain, &n);
+    if (!asms || !n || n > 4096) return;
+    void *uiCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "UserInfo");
+    if (!uiCls) return;
+
+    NSDictionary *intFields = @{
+        @"gold": @"<Gold>k__BackingField",
+        @"gold_star": @"<GoldStar>k__BackingField",
+        @"eng": @"<Energy>k__BackingField",
+        @"ava_stone": @"<AvatarStone>k__BackingField",
+        @"ava_stone_gift": @"<AvatarStoneGift>k__BackingField",
+        @"arena_coin": @"<ArenaCoin>k__BackingField",
+        @"total_topup": @"TotalTopup",
+        @"node": @"CurrentNodePassed",
+    };
+    for (NSString *k in intFields) {
+        NSNumber *num = sync[k];
+        if (![num isKindOfClass:NSNumber.class]) continue;
+        void *f = class_get_field_from_name(uiCls, [intFields[k] UTF8String]);
+        if (!f) continue;
+        int ft = type_get_type(field_get_type(f));
+        if (ft == 0x08) {
+            int32_t v = (int32_t)MIN((long long)INT32_MAX, MAX(0LL, [num longLongValue]));
+            field_static_set_value(f, &v);
+        } else if (ft == 0x0a) {
+            int64_t v = MAX(0LL, [num longLongValue]);
+            field_static_set_value(f, &v);
+        }
+    }
+    NSNumber *expNum = sync[@"exp"];
+    if ([expNum isKindOfClass:NSNumber.class]) {
+        void *ef = class_get_field_from_name(uiCls, "Exp");
+        if (ef) {
+            int ft = type_get_type(field_get_type(ef));
+            if (ft == 0x0a) {
+                int64_t ev = MAX(0LL, [expNum longLongValue]);
+                field_static_set_value(ef, &ev);
+            } else if (ft == 0x08) {
+                int32_t ev = (int32_t)MIN((long long)INT32_MAX, MAX(0LL, [expNum longLongValue]));
+                field_static_set_value(ef, &ev);
+            }
+        }
+        void *checkLv = class_get_method_from_name(uiCls, "CheckLevel", 0);
+        if (checkLv) {
+            void *err = NULL;
+            runtime_invoke(checkLv, NULL, NULL, &err);
+        }
+    }
+    // Fire HUD update delegates so Gold / Sao Vàng / Energy / ArenaCoin / Exp update on-screen immediately!
+    if ([sync[@"gold"] isKindOfClass:NSNumber.class]) {
+        int32_t v = (int32_t)MIN((long long)INT32_MAX, MAX(0LL, [sync[@"gold"] longLongValue]));
+        invokeStaticActionIfPresent(uiCls, "OnChangeGold", YES, v, NO, 0,
+            class_get_field_from_name, field_static_get_value, object_get_class,
+            class_get_method_from_name, method_get_param, type_get_type, runtime_invoke);
+    }
+    if ([sync[@"gold_star"] isKindOfClass:NSNumber.class]) {
+        int32_t v = (int32_t)MIN((long long)INT32_MAX, MAX(0LL, [sync[@"gold_star"] longLongValue]));
+        invokeStaticActionIfPresent(uiCls, "OnChangeGoldStar", YES, v, NO, 0,
+            class_get_field_from_name, field_static_get_value, object_get_class,
+            class_get_method_from_name, method_get_param, type_get_type, runtime_invoke);
+    }
+    if ([sync[@"eng"] isKindOfClass:NSNumber.class]) {
+        int32_t v = (int32_t)MIN((long long)INT32_MAX, MAX(0LL, [sync[@"eng"] longLongValue]));
+        invokeStaticActionIfPresent(uiCls, "OnChangeEnergy", YES, v, NO, 0,
+            class_get_field_from_name, field_static_get_value, object_get_class,
+            class_get_method_from_name, method_get_param, type_get_type, runtime_invoke);
+    }
+    if ([sync[@"arena_coin"] isKindOfClass:NSNumber.class]) {
+        int32_t v = (int32_t)MIN((long long)INT32_MAX, MAX(0LL, [sync[@"arena_coin"] longLongValue]));
+        invokeStaticActionIfPresent(uiCls, "OnChangeArenaCoin", YES, v, NO, 0,
+            class_get_field_from_name, field_static_get_value, object_get_class,
+            class_get_method_from_name, method_get_param, type_get_type, runtime_invoke);
+    }
+    if ([expNum isKindOfClass:NSNumber.class]) {
+        int64_t ev = MAX(0LL, [expNum longLongValue]);
+        invokeStaticActionIfPresent(uiCls, "OnChangeExp", YES, (int32_t)MIN((long long)INT32_MAX, ev), YES, ev,
+            class_get_field_from_name, field_static_get_value, object_get_class,
+            class_get_method_from_name, method_get_param, type_get_type, runtime_invoke);
+    }
+    @synchronized(saveURL) { gForceArenaUnlockCheck = YES; }
+    note(@"Live synced Admin changes to Unity (zero disconnect)");
+}
+
+// HomeController.Start() (0x516740 +0x67c) sets buildingArena.SetActive(UserInfo.Level >= 40) only once
+// when Home first loads. When the player levels up to 40+ during a session (via battle/gifts/Admin),
+// re-activate buildingArena immediately without needing to restart the app (event-driven, zero polling!).
+static BOOL unlockHomeArenaBuilding(void **asms, size_t n,
+    void *(*assembly_get_image)(void *),
+    void *(*class_from_name)(void *, const char *, const char *),
+    const char *(*class_get_name)(void *),
+    void *(*class_get_type)(void *),
+    void *(*type_get_object)(void *),
+    void *(*class_get_field_from_name)(void *, const char *),
+    int (*type_get_type)(void *),
+    void (*field_get_value)(void *, void *, void *),
+    void *(*object_get_class)(void *),
+    void *(*class_get_method_from_name)(void *, const char *, int),
+    void *(*class_get_methods)(void *, void **),
+    const char *(*method_get_name)(void *),
+    uint32_t (*method_get_param_count)(void *),
+    void *(*method_get_param)(void *, uint32_t),
+    void *(*method_get_return_type)(void *),
+    void *(*runtime_invoke)(void *, void *, void **, void **),
+    void *(*object_unbox)(void *)) {
+    if (!class_get_type || !type_get_object || !field_get_value || !object_unbox) return NO;
+    void *uObjCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Object");
+    void *goCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "GameObject");
+    void *compCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine", "Component");
+    void *homeCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "", "HomeController");
+    if (!uObjCls || !goCls || !homeCls) return NO;
+
+    void *fArena = class_get_field_from_name(homeCls, "buildingArena");
+    if (!fArena) return NO;
+    void *findObjs = findSingleParamMethod(uObjCls, "FindObjectsOfType", 0x12, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+    if (!findObjs) return NO;
+    void *homeTypeObj = type_get_object(class_get_type(homeCls));
+    if (!homeTypeObj) return NO;
+    void *fargs[] = { homeTypeObj }, *ferr = NULL;
+    void *arr = runtime_invoke(findObjs, NULL, fargs, &ferr);
+    if (ferr || !arr) return NO;
+
+    void *sysArrCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "System", "Array");
+    void *arrCls = sysArrCls ? sysArrCls : object_get_class(arr);
+    void *getLen = arrCls ? class_get_method_from_name(arrCls, "get_Length", 0) : NULL;
+    void *getVal = arrCls ? findSingleParamMethod(arrCls, "GetValue", 0x08, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type) : NULL;
+    if (!getLen || !getVal) return NO;
+    void *lerr = NULL;
+    void *lenBox = runtime_invoke(getLen, arr, NULL, &lerr);
+    if (lerr || !lenBox) return NO;
+    int32_t count = *(int32_t *)object_unbox(lenBox);
+    if (count <= 0 || count > 8) return NO;
+
+    void *getGameObj = compCls ? class_get_method_from_name(compCls, "get_gameObject", 0) : NULL;
+    void *getActiveSelf = class_get_method_from_name(goCls, "get_activeSelf", 0);
+    void *setActive = class_get_method_from_name(goCls, "SetActive", 1);
+    if (!getActiveSelf || !setActive) return NO;
+
+    for (int32_t i = 0; i < count; i++) {
+        void *gargs[] = { &i }, *gerr = NULL;
+        void *hc = runtime_invoke(getVal, arr, gargs, &gerr);
+        if (gerr || !hc) continue;
+        void *arenaObj = NULL;
+        field_get_value(hc, fArena, &arenaObj);
+        if (!arenaObj) continue;
+        void *go = NULL;
+        void *acls = object_get_class(arenaObj);
+        const char *aname = acls ? class_get_name(acls) : NULL;
+        if (acls == goCls || (aname && strcmp(aname, "GameObject") == 0)) {
+            go = arenaObj;
+        } else if (getGameObj) {
+            void *oerr = NULL;
+            go = runtime_invoke(getGameObj, arenaObj, NULL, &oerr);
+            if (oerr) go = NULL;
+        }
+        if (!go) continue;
+        void *aerr = NULL;
+        void *abox = runtime_invoke(getActiveSelf, go, NULL, &aerr);
+        if (aerr || !abox) continue;
+        if (!(*(uint8_t *)object_unbox(abox))) {
+            uint8_t yes = 1;
+            void *sargs[] = { &yes }, *serr = NULL;
+            runtime_invoke(setActive, go, sargs, &serr);
+            if (!serr) note(@"Home Arena building unlocked (Level >= 40)");
+        }
+        return YES;
+    }
+    return NO;
+}
+
 static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     static int tries, success;
     static BOOL apiResolved = NO;
@@ -637,6 +875,7 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
     static void *cachedHostField = NULL;
     static void *cachedPortField = NULL;
     static void *cachedUserInfoGetPid = NULL;
+    static void *cachedUserInfoLevelField = NULL;
 
     tries++;
     if (!apiResolved) {
@@ -675,7 +914,11 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
             if (!file || strcmp(file, "Assembly-CSharp.dll")) continue;
             cachedGameStaticCls = class_from_name(image, "", "GameStatic");
             void *uiCls = class_from_name(image, "", "UserInfo");
-            if (uiCls) cachedUserInfoGetPid = class_get_method_from_name(uiCls, "get_CurrentPetId", 0);
+            if (uiCls) {
+                cachedUserInfoGetPid = class_get_method_from_name(uiCls, "get_CurrentPetId", 0);
+                void *lf = class_get_field_from_name(uiCls, "Level");
+                if (lf && type_get_type(field_get_type(lf)) == 0x08) cachedUserInfoLevelField = lf;
+            }
             if (cachedGameStaticCls) break;
         }
     }
@@ -773,6 +1016,29 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
         if (!err && boxed) {
             int32_t pid = *(int32_t *)object_unbox(boxed);
             if (pid > 0) syncClientPet(pid);
+        }
+    }
+
+    // Ultra-lightweight O(1) static int read for UserInfo.Level -> immediately unlock Home buildingArena at Lv.40+
+    static int32_t lastCheckedLevel = -1;
+    if (cachedUserInfoLevelField) {
+        int32_t curLv = 0;
+        field_static_get_value(cachedUserInfoLevelField, &curLv);
+        BOOL forceArena = NO;
+        @synchronized(saveURL) { forceArena = gForceArenaUnlockCheck; }
+        if (curLv >= 40 && (lastCheckedLevel < 40 || forceArena)) {
+            if (unlockHomeArenaBuilding(asms, n,
+                assembly_get_image, class_from_name, class_get_name, class_get_type, type_get_object,
+                class_get_field_from_name, type_get_type, field_get_value,
+                object_get_class, class_get_method_from_name,
+                class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
+                runtime_invoke, object_unbox)) {
+                lastCheckedLevel = curLv;
+                @synchronized(saveURL) { gForceArenaUnlockCheck = NO; }
+            }
+        } else if (curLv >= 0 && curLv < 40) {
+            lastCheckedLevel = curLv;
+            @synchronized(saveURL) { gForceArenaUnlockCheck = NO; }
         }
     }
 

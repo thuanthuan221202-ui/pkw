@@ -20,6 +20,7 @@ static int activeClientFd = -1;
 static NSBundle *gUnityFramework;
 static int32_t gLastSyncedPetId = 0;
 static volatile int32_t gArenaPatchTicks = 0;
+static volatile BOOL gForceArenaUnlockCheck = NO;
 #endif
 static BOOL localCacheReady;
 static void note(NSString *event) {
@@ -133,6 +134,7 @@ static void disconnectActiveClient(void) {
 }
 #if TARGET_OS_IOS
 static void triggerProfileReload(void);
+static void applyLiveSyncToUnity(NSBundle *framework, NSDictionary *sync);
 static void syncClientPet(int32_t pid) {
     if (pid <= 0) return;
     @synchronized(saveURL) {
@@ -181,7 +183,7 @@ static BOOL callEngine(int fd, JSContext *ctx, NSDictionary *msg, double *due) {
             [mk hasPrefix:@"Game command StartGame"]) {
             @synchronized(saveURL) { gArenaPatchTicks = 16; }
         } else if ([mk hasPrefix:@"Game command ExitRoom"]) {
-            @synchronized(saveURL) { gArenaPatchTicks = 0; }
+            @synchronized(saveURL) { gArenaPatchTicks = 0; gForceArenaUnlockCheck = YES; }
         }
 #endif
     }
@@ -378,7 +380,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v17 POKIHIHI (368)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v18 POKIHIHI (369)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);

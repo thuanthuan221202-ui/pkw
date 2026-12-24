@@ -43,12 +43,10 @@ static int chooseSweeps(int maximum) {
 
 @interface PKLocalPanel : UIViewController <WKScriptMessageHandlerWithReply,WKUIDelegate>
 @property(nonatomic,strong) WKWebView *web;
-@property(nonatomic,assign) BOOL dirty;
 @end
 @implementation PKLocalPanel
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.dirty = NO;
     self.title=@"Quản trị · Offline 1.51";
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"Về game" style:UIBarButtonItemStyleDone target:self action:@selector(closePanel)];
     WKWebViewConfiguration *config=[WKWebViewConfiguration new];
@@ -63,12 +61,8 @@ static int chooseSweeps(int maximum) {
     if (html)[self.web loadHTMLString:html baseURL:nil]; else note(@"Missing local panel");
 }
 - (void)closePanel {
-    BOOL needReload = self.dirty;
-    self.dirty = NO;
     [self.web.configuration.userContentController removeScriptMessageHandlerForName:@"localPanel" contentWorld:WKContentWorld.pageWorld];
-    [self dismissViewControllerAnimated:YES completion:^{
-        if (needReload) triggerProfileReload();
-    }];
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 - (void)webView:(WKWebView *)view runJavaScriptConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))completion {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Xác nhận" message:message preferredStyle:UIAlertControllerStyleAlert];
@@ -83,20 +77,17 @@ static int chooseSweeps(int maximum) {
         reply(nil,@"Trang không hợp lệ");return;
     }
     NSDictionary *request=msg.body;
-    BOOL isPost = [[request[@"method"] uppercaseString] isEqualToString:@"POST"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSDictionary *answer=panelCall(request);
-        BOOL okPost = isPost && [answer isKindOfClass:NSDictionary.class] &&
-            [answer[@"value"] isKindOfClass:NSDictionary.class] &&
-            [answer[@"value"][@"ok"] boolValue];
-        BOOL shouldReload = [answer isKindOfClass:NSDictionary.class] &&
-            [answer[@"value"] isKindOfClass:NSDictionary.class] &&
-            [answer[@"value"][@"reconnect"] boolValue];
+        NSDictionary *val = ([answer isKindOfClass:NSDictionary.class] && [answer[@"value"] isKindOfClass:NSDictionary.class]) ? answer[@"value"] : nil;
+        BOOL shouldReload = [val[@"reconnect"] boolValue];
+        NSDictionary *liveSync = [val[@"liveSync"] isKindOfClass:NSDictionary.class] ? val[@"liveSync"] : nil;
         dispatch_async(dispatch_get_main_queue(),^{
-            if (okPost) self.dirty = YES;
+            if (liveSync && !shouldReload) {
+                applyLiveSyncToUnity(gUnityFramework, liveSync);
+            }
             reply(answer,answer?nil:@"Không thể đọc hoặc lưu dữ liệu. Hãy mở lại trò chơi.");
             if (shouldReload) {
-                self.dirty = NO;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     [self closePanel];
                     triggerProfileReload();
