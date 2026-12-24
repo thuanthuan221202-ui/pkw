@@ -201,6 +201,13 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
     void *juFromJson = findTwoParamMethod(juCls, "FromJson", 0x0e, 0x12,
         class_get_methods, method_get_name, method_get_param_count, method_get_param, type_get_type);
 
+    // MiniJSON.Json.Deserialize(string) returns a true managed Dictionary<string, object> with real nested
+    // Dictionary<string, object>, List<object>, Int64, Double, Boolean, String values (needed by ConfigUpStar["requires"]!).
+    void *miniCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "MiniJSON", "Json");
+    if (miniCls && runtime_class_init) runtime_class_init(miniCls);
+    void *miniDeserialize = findSingleParamMethod(miniCls, "Deserialize", 0x0e, -1,
+        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
+
     NSDictionary *map = @{
         @"SkillContent": @"skill",
         @"EventConfig": @"config_event",
@@ -246,10 +253,21 @@ static BOOL applyStaticConfigFields(void **asms, size_t n, void *cls, NSDictiona
                 }
             }
         } else if (ft == 0x15) {
-            managedVal = buildManagedDictionaryFromJson(fcls, (NSString *)val,
-                runtime_class_init, object_new, class_get_method_from_name, class_get_methods,
-                method_get_name, method_get_param_count, method_get_param, type_get_type,
-                runtime_invoke, string_new);
+            void *addM = fcls ? findTwoParamMethod(fcls, "Add", 0x0e, -1, class_get_methods, method_get_name,
+                method_get_param_count, method_get_param, type_get_type) : NULL;
+            int valType = addM ? type_get_type(method_get_param(addM, 1)) : -1;
+            if (valType == 0x1c && miniDeserialize) {
+                void *margs[] = { str }, *merr = NULL;
+                managedVal = runtime_invoke(miniDeserialize, NULL, margs, &merr);
+                if (merr) managedVal = NULL;
+                if (managedVal) cname = "MiniJSON";
+            }
+            if (!managedVal) {
+                managedVal = buildManagedDictionaryFromJson(fcls, (NSString *)val,
+                    runtime_class_init, object_new, class_get_method_from_name, class_get_methods,
+                    method_get_name, method_get_param_count, method_get_param, type_get_type,
+                    runtime_invoke, string_new);
+            }
         }
         BOOL ok = NO;
         if (managedVal) {
