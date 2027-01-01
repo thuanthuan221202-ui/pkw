@@ -1,0 +1,146 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert').strict;
+let code=fs.readFileSync('LocalEngine.js','utf8')
+.replace("module.exports = { handleHomeCommand, sweepCampaign","module.exports = { grantGift, handleHomeCommand, sweepCampaign")
+.replace('const allFlipCards=buildFullFlipCatalog();','const allFlipCards=buildFullFlipCatalog();global.catalog=allFlipCards;')
+.replace('const pid = pool[Math.floor(Math.random() * pool.length)];','const pid = global.aiPick || pool[0];')
+.replace('global.pkCall=function','global.api={init:()=>{phase=2;postLogin=2;},load,session, vaultSnapshot, get s(){return store},get b(){return battleManager}};global.pkCall=function');
+let ctx={},a;let seed=826227;
+function start(state=''){
+ ctx={};vm.runInNewContext(code,ctx);a=ctx.api;
+ vm.runInNewContext('Math.random=()=>globalThis.rand()',ctx);ctx.rand=()=>((seed=1664525*seed+1013904223>>>0)/4294967296);
+ call({op:'open',nonce:'test-0',state});a.init();
+}
+function call(msg){
+ const x=JSON.parse(ctx.pkCall(JSON.stringify(msg)));assert(x.ok,x.error);return x;
+}
+function panel(url,body){
+ const revision=body?panel('save').admin.revision:'';
+ return call({op:'panel',request:{method:body?'POST':'GET',url:'/api/'+url,revision,body:JSON.stringify(body)}})
+}
+function change(cmd,id,commit){
+ const res=panel('profiles/'+cmd,{id,p_name:id,mode:'fresh'});
+ assert(res.admin.value.ok,res.admin.value.error);
+ assert(!res.state && res.transition.wire && res.transition.previousWire);
+ const {decodeSFSObject}=a.load('./sfs_codec');
+ const decoded=decodeSFSObject(Buffer.from(res.transition.wire,'base64'));
+ assert.equal(decoded.get('p_name'),a.s.data.p_name);
+ call({op:'finishProfile',commit});
+ if(commit)assert.equal(a.vaultSnapshot(),res.transition.candidate);
+ return commit?res.transition.candidate:'';
+}
+start();
+const previous=a.s.data.p_name;
+change('create','cancelled',false);assert.equal(a.s.data.p_name,previous);
+assert(!JSON.parse(a.vaultSnapshot()).profiles.cancelled);
+let saved=change('create','fresh',true);assert.equal(JSON.parse(saved).active,'fresh');
+start(saved);assert.equal(a.s.data.p_name,'fresh');a.s.data.gold=12345;a.s.save();
+change('switch','default',true);assert.equal(a.s.data.p_name,previous);
+change('switch','fresh',true);assert.equal(a.s.data.gold,12345);
+for(let i=0;i<150;i++)assert(!call({op:'poll'}).state);
+console.log('Vault: typed payload, rollback, restart, two hot switches, 150 clean polls OK');
+const s=a.s,b=a.b;
+const {grantGift,handleHomeCommand,sweepCampaign}=a.load('./handlers/home_handlers');
+const event=a.load('./handlers/events151.cjs'),loot=a.load('./handlers/rewards151.cjs');
+const sk=a.load('./handlers/pet_skills');
+const time=1956500000,ev=(cmd,p={})=>event.handle(s,cmd,p,grantGift,time);
+s.data.offer151={end:1,received:[],topup:115500};
+for(const x of ev('GetInfoEventNap').packages){
+ assert(ev('GetInfoEventNap').end>time);
+ assert.equal(ev('ReceivedGiftEventNap',{value:x.need,index:0}).code,1);
+ assert.equal(ev('ReceivedGiftEventNap',{value:x.need,index:0}).code,0);
+}
+assert(ev('GetInfoNoel2026').endTime>time);assert(ev('GetInfoFlipCard').end>time);
+const cards=ctx.catalog;
+console.log('Offer, Noel and Flip active after expiry. Catalog',cards.length,[...new Set(cards.map(c=>c.gift.t))]);
+s.data.gold=2000000;s.data.flipcard_ticket=2000;
+let blocked=new Set();
+for(const c of cards){
+ let g=c.gift;
+ if(g.t==='pet')grantGift(s.data,{...g});
+ if(g.t==='ava')for(let n=0;n<10;n++)grantGift(s.data,{...g});
+ if(!loot.eligible(s.data,g))blocked.add(c.id);
+}
+let visible=0;
+for(let i=0;i<32;i++){
+ const pack=ev('ChangePackCards');assert.equal(pack.code,1);
+ const ids=pack.gifts.map(g=>g.id);assert.equal(new Set(ids).size,9);
+ visible+=ids.filter(id=>blocked.has(id)).length;
+ assert.equal(ev('GetInfoFlipCard').gifts.map(g=>g.id).join(),ids.join());
+ const res=ev('OpenCard',{t:'ten'});assert.equal(res.code,1);assert.equal(res.gifts.length,10);
+ for(const g of res.gifts)assert(loot.eligible(s.data,g));
+}
+assert(visible);console.log('Flip 320 prizes OK, blocked cards visible',visible);
+s.data.pets=[];
+const shop=()=>handleHomeCommand(s,'GetInfoMysticShop',{}).packs.filter(x=>x.gift.t==='pet');
+let packs=shop();assert(packs.length);
+for(const pack of packs)grantGift(s.data,{...pack.gift,lv:1});
+assert.equal(shop().length,0);
+for(const pack of packs){
+ const before=JSON.stringify(s.data);
+ assert.equal(handleHomeCommand(s,'ChangeItemMyscticShop',{_id:pack._id}).code,0);
+ assert.equal(JSON.stringify(s.data),before);
+}
+console.log('Mystic shop duplicate protection OK',packs.length);
+s.data.node=5;s.data.event.dust_g=0;s.data.quick_clear={count:800};
+let r=sweepCampaign(s,{node:1},time,200);assert.equal(r.code,1,r.msg);
+let dust=s.data.event.dust_g;assert(dust>=100000&&dust<=400000);
+assert.equal(r.gifts.find(g=>g.ele==='dust_g').q,dust);
+for(const mode of ['campaign','tower','fairy','avc','worldboss','arena']){
+ const room=b.createBattleRoom(a.session,mode,{node:1,land:1,pid:2});
+ const gs=b.buildWinRewards(room);b.buildWinRewards(room);
+ let q=s.data.event.dust_g-dust;
+ if(mode==='arena')assert.equal(q,0);else {assert(q>=500&&q<=2000,mode);assert.equal(gs.find(g=>g.ele==='dust_g').q,q);}
+ dust+=q;
+}
+assert.equal(panel('profiles/switch',{id:'default'}).admin.status,409);
+console.log('Dust 5 modes and 200 sweeps, arena excluded; in-battle switch blocked');
+s.data.equip={};s.data.lid=0;s.data.pvp={elo:1000};
+const petList=s.getPetConfigList();let pairs=0,zero=0;
+const cam=JSON.parse(s.configs.camps);assert.equal(cam.length,199);assert.equal(new Set(cam.map(x=>x.bid)).size,131);
+for(const cfg of petList){
+ const pid=+cfg.id;
+ if(!cfg.card&&pid!==2)continue;
+ for(let star=0;star<=(cfg.star?.max||0);star++){
+  s.data.pets=[{pid,lv:12,star,d_p:0}];s.data.pid=pid;
+  let player=b.buildPlayerFighter(a.session,{pid,star:4,d_p:1,equip:{}},'arena');
+  assert.equal(player._skillStar,star);assert.equal(player._skillDp,0);
+  ctx.aiPick=pid;s.data.pvp.elo=star>2?1200:1000;let ai=b.buildArenaAIFighter(player);
+  const expect=pid===2301?4:star;
+  assert.equal(ai.pet.star,expect,pid);assert.equal(ai._skillStar,expect);assert.equal(ai._crit,Number(cfg.crit??0));
+  if(pid===3013)for(let f of [player,ai])assert.equal(f.mmp,star>=3?500:300);
+  if(pid===3015)assert.equal(ai.dataSkill3015.need,player.dataSkill3015.need);
+  if(pid===3033)for(const f of [player,ai]){
+    const enemy=f===ai?player:ai;
+    sk.applyPassiveAfterSwap({player,boss:ai,mode:'arena'},f,enemy,{2:3,3:3,4:3,5:3,6:3},{i_dm:{}},x=>x);
+    assert.equal(!!sk.getStatus(f,75),star>=2);
+  }
+  if(!player._crit){zero++;for(let j=0;j<150;j++)assert(!sk.computeDamage(player,ai).isCrit);}
+  pairs++;
+ }
+}
+assert(zero);console.log('map 199 / 131. Tier pairs, player zero crit cases:',pairs,zero);
+let cast=0,passive=0;
+for(const cfg of petList.filter(c=>c.card)){
+ const pid=+cfg.id;
+ for(let star=0;star<=(cfg.star?.max||0);star++)for(const isAI of [false,true]){
+  s.data.pets=[{pid,lv:12,star,d_p:0}]; s.data.pid=pid;ctx.aiPick=pid;
+  s.data.pvp.elo=star>2?1200:1000;
+  const room=b.createBattleRoom(a.session,'arena',{pid,star:4,d_p:1,equip:{}});
+  const src=isAI?room.boss:room.player,dst=isAI?room.player:room.boss;
+  if(isAI&&pid===2301&&star!==4)continue;
+  assert.equal(src._skillStar,star);
+  src.mp=src.ap=300;dst.hp=dst.mhp=2000000;
+  if([1207,3015,3025,3033,2003].includes(pid)){
+    sk.applyPassiveAfterSwap(room,src,dst,{1:3,2:3,3:3,4:3,5:3,6:3},{i_dm:{}},x=>x);
+    passive++;
+  }else{
+    const params=sk.chooseOptimalSkillParams(room.board,pid,cfg.card,src,dst);
+    const pay=sk.executePetActiveSkill(room,pid,params||{},cfg,x=>x,()=>[],isAI);
+    assert(pay&&Number.isFinite(dst.hp)&&Number.isFinite(src.hp),'cast '+pid+' '+star);
+    if(pid===3005)assert.equal(sk.getStatus(dst,26)?.turn,star>=3?4:3);
+    cast++;
+  }
+ }
+}
+console.log('Active casts',cast,'passive checks',passive);
+

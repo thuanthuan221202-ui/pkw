@@ -129,13 +129,11 @@ static NSDictionary *panelCall(NSDictionary *request) {
         NSDictionary *transition=response[@"transition"];
         if(transition){
             BOOL loaded=loadProfile(gUnityFramework,transition[@"wire"],transition[@"previousWire"],YES);
-            BOOL saved=runJS(ctx,@{@"op":@"finishProfile",@"commit":@(loaded)})!=nil;
-            if(!loaded || !saved){
-                if (!saved && loaded) {
-                    loadProfile(gUnityFramework,transition[@"previousWire"],nil,NO);
-                    JSContext *old=openStore();
-                    if(old && current==ctx)current=old;
-                }
+            NSString *candidate=transition[@"candidate"];
+            BOOL saved=loaded && candidate.length && [candidate writeToURL:saveURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            NSDictionary *done=runJS(ctx,@{@"op":@"finishProfile",@"commit":@(saved)});
+            if(!saved || !done){
+                if (!saved && loaded) loadProfile(gUnityFramework,transition[@"previousWire"],nil,NO);
                 note(@"Profile transition cancelled");
                 return @{@"status":@409,@"value":@{@"ok":@NO,@"error":@"Chưa thể tải hồ sơ. Hãy trở về sảnh rồi thử lại."}};
             }
