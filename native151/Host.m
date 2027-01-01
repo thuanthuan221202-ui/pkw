@@ -116,27 +116,50 @@ static JSContext *openStore(void) {
     if(!runJS(ctx,@{@"op":@"open",@"state":state,@"cache":@(localCacheReady),@"nonce":NSUUID.UUID.UUIDString}))return nil;
     return ctx;
 }
+#if TARGET_OS_IOS
+static BOOL loadProfile(NSBundle *, NSString *, NSString *, BOOL);
+static BOOL inTransition = NO;
+#endif
 static NSDictionary *panelCall(NSDictionary *request) {
     @synchronized(saveURL) {
         JSContext *ctx=current ?: openStore();
         if(!ctx)return nil;
         NSDictionary *response=runJS(ctx,@{@"op":@"panel",@"request":request});
+#if TARGET_OS_IOS
+        NSDictionary *transition=response[@"transition"];
+        if(transition){
+            BOOL loaded=loadProfile(gUnityFramework,transition[@"wire"],transition[@"previousWire"],YES);
+            BOOL saved=runJS(ctx,@{@"op":@"finishProfile",@"commit":@(loaded)})!=nil;
+            if(!loaded || !saved){
+                if (!saved && loaded) {
+                    loadProfile(gUnityFramework,transition[@"previousWire"],nil,NO);
+                    JSContext *old=openStore();
+                    if(old && current==ctx)current=old;
+                }
+                note(@"Profile transition cancelled");
+                return @{@"status":@409,@"value":@{@"ok":@NO,@"error":@"Chưa thể tải hồ sơ. Hãy trở về sảnh rồi thử lại."}};
+            }
+            gLastSyncedPetId=[transition[@"pid"] intValue];
+            gArenaPatchTicks=0;gForceArenaUnlockCheck=YES;
+            note(@"Profile loaded in Home; session preserved");
+        }
+#endif
         return response[@"admin"];
     }
 }
-static void disconnectActiveClient(void) {
-    int fd = -1;
-    @synchronized(saveURL) {
-        fd = activeClientFd;
-        activeClientFd = -1;
-    }
-    if (fd >= 0) shutdown(fd, SHUT_RDWR);
-}
 #if TARGET_OS_IOS
-static void triggerProfileReload(void);
+
+
+
+
+
+
+
+
+
 static void applyLiveSyncToUnity(NSBundle *framework, NSDictionary *sync);
 static void syncClientPet(int32_t pid) {
-    if (pid <= 0) return;
+    if (pid <= 0 || inTransition) return;
     @synchronized(saveURL) {
         if (!current || activeClientFd < 0 || pid == gLastSyncedPetId) return;
         NSDictionary *res = runJS(current, @{@"op": @"sync_pet", @"pid": @(pid)});
@@ -148,14 +171,14 @@ static void syncClientPet(int32_t pid) {
 }
 #import "Panel.h"
 #import "LocalConfig.h"
-static void triggerProfileReload(void) {
-    note(@"Profile switched; reloading Unity session");
-    @synchronized(saveURL) { gLastSyncedPetId = 0; }
-    disconnectActiveClient();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        reloadUnitySceneZero(gUnityFramework);
-    });
-}
+
+
+
+
+
+
+
+
 #endif
 static BOOL callEngine(int fd, JSContext *ctx, NSDictionary *msg, double *due) {
     NSDictionary *result;
@@ -380,7 +403,7 @@ int main(int argc, char **argv) {
         if (!root || !docs || !script) return 6;
         saveURL = [root URLByAppendingPathComponent:@"Buon-v2.json"];
         diagURL = [docs URLByAppendingPathComponent:@"Offline-status.txt"];
-        [@"Local session v18 POKIHIHI (369)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [@"Local session v19 POKIHIHI (370)\n" writeToURL:diagURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 #if TARGET_OS_IOS
         NSURL *cache=[NSBundle.mainBundle URLForResource:@"Boot151" withExtension:@"plist"];
         localCacheReady=cache && prepareTables([NSDictionary dictionaryWithContentsOfURL:cache],docs,NSUserDefaults.standardUserDefaults);
@@ -389,9 +412,9 @@ int main(int argc, char **argv) {
         engine = [NSString stringWithContentsOfURL:script encoding:NSUTF8StringEncoding error:nil];
         if (!engine.length || !listenLocal(19011)) { note(@"Local startup failed"); return 7; }
 #if TARGET_OS_IOS
-        @synchronized(saveURL){
-            if(openStore())note(@"Local profile ready");
-        }
+        // openStore runs on connection or on the first Admin request.
+
+
         return startUnity(argc,argv);
 #else
         dispatch_main();

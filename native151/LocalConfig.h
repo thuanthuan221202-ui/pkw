@@ -1,7 +1,7 @@
 // Configures offline GameStatic endpoint, populates all local RemoteConfig static fields
 // (SkillContent, EventConfig, ConfigUpStar, ConfigBonusAllPet, DataLandName, ContentHelpFlipCard,
 // ContentHelpHeoVang, FetchDataComplete), unlocks unlimited Arena support cards on iOS (matching PC
-// Client-XL limitCard=5000000), and exposes clean SceneManager.LoadScene(0) reload on profile switch.
+// Client-XL limitCard=5000000), and exposes in-session Home refresh on profile switch.
 #import <CoreFoundation/CoreFoundation.h>
 
 static void *findManagedClass(void **asms, size_t n,
@@ -555,9 +555,11 @@ static BOOL enableArenaSurrenderButton(void **asms, size_t n, BOOL allowSlowFall
     return NO;
 }
 
-// Reload Unity scene 0 (Login/Bootstrap) on the main thread so switching/creating a profile
-// in Admin Panel immediately re-authenticates and loads the new save without force-quitting.
-static BOOL reloadUnitySceneZero(NSBundle *framework) {
+// Main thread only. Reuse the typed offline login payload and refresh the existing Home scene.
+static BOOL loadProfile(NSBundle *framework,NSString *wire,NSString *previousWire,BOOL reload) {
+    if(!NSThread.isMainThread || !wire.length)return NO;
+
+
     if (!framework) return NO;
     CFBundleRef lib = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)framework.bundleIdentifier);
     if (!lib) return NO;
@@ -574,6 +576,16 @@ static BOOL reloadUnitySceneZero(NSBundle *framework) {
     API(void *,method_get_return_type,(void *))
     API(int,type_get_type,(void *))
     API(void *,runtime_invoke,(void *,void *,void **,void **))
+    API(void *,class_get_method_from_name,(void *,const char *,int))
+    API(void *,class_get_type,(void *))
+    API(void *,type_get_object,(void *))
+    API(void *,class_from_type,(void *))
+    API(const char *,class_get_name,(void *))
+    API(void *,object_get_class,(void *))
+    API(void *,object_new,(void *))
+    API(void *,object_unbox,(void *))
+    API(void *,string_new,(const char *))
+    API(uintptr_t,array_length,(void *))
 #undef API
     if (!thread_current()) return NO;
     void *domain = domain_get();
@@ -582,18 +594,81 @@ static BOOL reloadUnitySceneZero(NSBundle *framework) {
     void **asms = domain_get_assemblies(domain, &n);
     if (!asms || !n || n > 4096) return NO;
     void *smCls = findManagedClass(asms, n, assembly_get_image, class_from_name, "UnityEngine.SceneManagement", "SceneManager");
-    if (!smCls) return NO;
-    void *loadM = findSingleParamMethod(smCls, "LoadScene", 0x08, -1,
-        class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type, type_get_type);
-    if (!loadM) return NO;
-    int32_t sceneIdx = 0;
-    void *args[] = { &sceneIdx }, *err = NULL;
-    runtime_invoke(loadM, NULL, args, &err);
-    if (!err) {
-        note(@"Unity reloaded to Login scene for new profile");
-        return YES;
+#define CLS(ns,cl) findManagedClass(asms,n,assembly_get_image,class_from_name,ns,cl)
+    void *home=CLS("","HomeController"),*obj=CLS("UnityEngine","Object"),*ui=CLS("","UserInfo");
+    void *conv=CLS("System","Convert"),*ba=CLS("Sfs2X.Util","ByteArray"),*sfs=CLS("Sfs2X.Entities.Data","SFSObject");
+    void *scene=CLS("UnityEngine.SceneManagement","Scene");
+#undef CLS
+    if(!smCls||!scene||!home||!obj||!ui||!ba||!conv||!sfs)return NO;
+#define METHOD(c,m,t) findSingleParamMethod(c,m,t,-1,class_get_methods,method_get_name,method_get_param_count,method_get_param,method_get_return_type,type_get_type)
+    void *find=METHOD(obj,"FindObjectsOfType",0x12),*decode=METHOD(conv,"FromBase64String",0x0e);
+    void *ctor=METHOD(ba,".ctor",0x1d),*load=METHOD(smCls,"LoadScene",0x08);
+#undef METHOD
+    void *binary=class_get_method_from_name(sfs,"NewFromBinaryData",1);
+    void *parse=class_get_method_from_name(ui,"ParseData",1);
+    void *active=class_get_method_from_name(smCls,"GetActiveScene",0);
+    void *index=class_get_method_from_name(scene,"get_buildIndex",0);
+    if(!find||!decode||!ctor||!binary||!parse||!active||!index)return NO;
+    void *parseArg=class_from_type(method_get_param(parse,0));
+    if(!parseArg|| (parseArg!=sfs && strcmp(class_get_name(parseArg),"ISFSObject")) ||
+       class_from_type(method_get_param(binary,0))!=ba || class_from_type(method_get_param(ctor,0))!=class_from_type(method_get_return_type(decode)))return NO;
+    void *async=NULL,*it=NULL,*m;
+    while((m=class_get_methods(smCls,&it))){
+        if(strcmp(method_get_name(m),"LoadSceneAsync")||method_get_param_count(m)!=2||
+           type_get_type(method_get_param(m,0))!=0x08)continue;
+        void *mode=class_from_type(method_get_param(m,1));
+        if(mode&&!strcmp(class_get_name(mode),"LoadSceneMode")){async=m;break;}
     }
+    if(!async&&!load)return NO;
+    void *err=NULL,*findArgs[]={type_get_object(class_get_type(home))};
+    if(!findArgs[0])return NO;
+    void *homes=runtime_invoke(find,NULL,findArgs,&err);
+    if(err||!homes||!array_length(homes)){note(@"Profile needs Home");return NO;}
+    void *box=runtime_invoke(active,NULL,NULL,&err);
+    if(err||!box||object_get_class(box)!=scene)return NO;
+    void *value=runtime_invoke(index,object_unbox(box),NULL,&err);
+    if(err||!value||type_get_type(method_get_return_type(index))!=0x08)return NO;
+    int32_t idScene=*(int32_t *)object_unbox(value),mode=0;
+    if(idScene<0)return NO;
+    void *(^unpack)(NSString *)=^void *(NSString *text){
+        void *ex=NULL,*args[]={string_new(text.UTF8String)};
+        if(!args[0])return NULL;
+        args[0]=runtime_invoke(decode,NULL,args,&ex);
+        if(ex||!args[0])return NULL;
+        void *data=object_new(ba);
+        if(!data)return NULL;
+        runtime_invoke(ctor,data,args,&ex);
+        if(ex)return NULL;
+        args[0]=data;
+        void *out=runtime_invoke(binary,NULL,args,&ex);
+        return (!ex && out && object_get_class(out)==sfs)?out:NULL;
+    };
+    void *args[]={unpack(wire)};
+    if(!args[0]){note(@"Profile payload unreadable");return NO;}
+    runtime_invoke(parse,NULL,args,&err);
+    if(!err && !reload)return YES;
+    if(!err){
+        void *params[]={&idScene,&mode};
+        void *operation=runtime_invoke(async?:load,NULL,params,&err);
+        if(!err && (!async||operation))return YES;
+    }
+    if(previousWire.length){
+        err=NULL;args[0]=unpack(previousWire);
+        if(args[0])runtime_invoke(parse,NULL,args,&err);
+    }
+    note(@"Unity rejected profile refresh");
     return NO;
+
+
+
+
+
+
+
+
+
+
+
 }
 
 // Safely invoke a static Unity Action / Action<int> / Action<long> delegate field on UserInfo
@@ -1026,14 +1101,17 @@ static BOOL localGameSettings(NSBundle *framework, NSDictionary *defaults) {
         field_static_get_value(cachedUserInfoLevelField, &curLv);
         BOOL forceArena = NO;
         @synchronized(saveURL) { forceArena = gForceArenaUnlockCheck; }
+        static unsigned misses=0;
         if (curLv >= 40 && (lastCheckedLevel < 40 || forceArena)) {
+            if(misses>4 && (++misses%8)!=0)return success;
+            misses++;
             if (unlockHomeArenaBuilding(asms, n,
                 assembly_get_image, class_from_name, class_get_name, class_get_type, type_get_object,
                 class_get_field_from_name, type_get_type, field_get_value,
                 object_get_class, class_get_method_from_name,
                 class_get_methods, method_get_name, method_get_param_count, method_get_param, method_get_return_type,
                 runtime_invoke, object_unbox)) {
-                lastCheckedLevel = curLv;
+                misses=0;lastCheckedLevel=curLv;
                 @synchronized(saveURL) { gForceArenaUnlockCheck = NO; }
             }
         } else if (curLv >= 0 && curLv < 40) {

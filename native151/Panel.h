@@ -77,22 +77,29 @@ static int chooseSweeps(int maximum) {
         reply(nil,@"Trang không hợp lệ");return;
     }
     NSDictionary *request=msg.body;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+    BOOL change = [request[@"url"] isEqual:@"/api/profiles/create"] || [request[@"url"] isEqual:@"/api/profiles/switch"];
+    if(inTransition){ reply(nil,@"Đang chuyển hồ sơ"); return; }
+    if(change)inTransition=YES;
+    // Serialize transition, ParseData, scene request and commit with socket processing.
+    dispatch_async(change ? dispatch_get_main_queue() : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSDictionary *answer=panelCall(request);
         NSDictionary *val = ([answer isKindOfClass:NSDictionary.class] && [answer[@"value"] isKindOfClass:NSDictionary.class]) ? answer[@"value"] : nil;
-        BOOL shouldReload = [val[@"reconnect"] boolValue];
+        BOOL shouldReload = change && [val[@"ok"] boolValue];
         NSDictionary *liveSync = [val[@"liveSync"] isKindOfClass:NSDictionary.class] ? val[@"liveSync"] : nil;
         dispatch_async(dispatch_get_main_queue(),^{
             if (liveSync && !shouldReload) {
                 applyLiveSyncToUnity(gUnityFramework, liveSync);
             }
             reply(answer,answer?nil:@"Không thể đọc hoặc lưu dữ liệu. Hãy mở lại trò chơi.");
-            if (shouldReload) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    [self closePanel];
-                    triggerProfileReload();
-                });
-            }
+            if(shouldReload){
+                [self closePanel];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{ inTransition=NO; });
+            }else if(change)inTransition=NO;
+
+
+
+
+
         });
     });
 }
