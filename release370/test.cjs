@@ -73,6 +73,46 @@ function exerciseSkins(){
  assert.equal(a.s.getLoginPayload('Offline').equip.show_skin,false);
  console.log('Skin migration, equips, Admin, 72 event skins, profile switch, restart OK');
 }
+function exerciseInventory(){
+ start();
+ const origin=a.s.data.p_name;
+ const beforePets=JSON.stringify(a.s.data.pets);
+ const only=panel('profiles/new',{id:'next',p_name:'Tân Thủ',mode:'fresh'});
+ assert(only.admin.value.createdOnly && !only.transition && only.state);
+ assert.equal(a.s.data.p_name,origin);
+ start(only.state);
+ assert.equal(a.s.data.p_name,origin);
+ assert.equal(panel('profiles/new',{id:'next',mode:'fresh'}).admin.status!==200,true);
+ change('switch','next',true);
+ assert.equal(a.s.data.p_name,'Tân Thủ');
+ const pet={pid:2301,lv:12,star:4,d_p:1};
+ const roster=wire=>a.load('./sfs_codec').decodeSFSObject(Buffer.from(wire,'base64')).get('pets').toPlainArray();
+ const lookup=list=>list.find(p=>p.pid===pet.pid);
+ assert(!lookup(a.s.data.pets));
+ for(const commit of [false,true]){
+   const res=panel('pet',pet);
+   assert(res.admin.value.ok,res.admin.value.error);
+   assert(!res.state && !lookup(roster(res.transition.previousWire)));
+   assert.equal(lookup(roster(res.transition.wire)).star,4);
+   call({op:'finishProfile',commit});
+   assert.equal(!!lookup(a.s.data.pets),commit);
+   if(commit)start(res.transition.candidate);
+ }
+ assert.equal(lookup(a.s.data.pets).star,4);
+ const upd=panel('pet',{...pet,star:2});
+ assert.equal(lookup(roster(upd.transition.wire)).star,2);
+ assert.equal(lookup(roster(upd.transition.previousWire)).star,4);
+ call({op:'finishProfile',commit:false});
+ assert.equal(lookup(a.s.data.pets).star,4);
+ const all=panel('unlock-all-pets',{lv:12,star:0,d_p:0});
+ assert(roster(all.transition.wire).length>100);
+ call({op:'finishProfile',commit:false});
+ change('switch','default',true);
+ assert.equal(a.s.data.p_name,origin);assert.equal(JSON.stringify(a.s.data.pets),beforePets);
+ change('switch','next',true);assert.equal(lookup(a.s.data.pets).star,4);
+ console.log('Create-only, typed pet list, add, update, bulk, rollback, restart and profile isolation OK');
+}
+exerciseInventory();
 exerciseSkins();
 start();
 const previous=a.s.data.p_name;

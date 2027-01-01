@@ -563,7 +563,7 @@ static BOOL loadProfile(NSBundle *framework,NSString *wire,NSString *previousWir
     if (!framework) return NO;
     CFBundleRef lib = CFBundleGetBundleWithIdentifier((__bridge CFStringRef)framework.bundleIdentifier);
     if (!lib) return NO;
-#define API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn)); if (!fn) return NO;
+#define API(ret,fn,signature) ret (*fn)signature = (ret (*)signature)CFBundleGetFunctionPointerForName(lib,CFSTR("il2cpp_" #fn)); if (!fn){note(@"Profile API unavailable " @#fn); return NO;}
     API(void *,thread_current,(void))
     API(void *,domain_get,(void))
     API(void **,domain_get_assemblies,(void *,size_t *))
@@ -599,37 +599,39 @@ static BOOL loadProfile(NSBundle *framework,NSString *wire,NSString *previousWir
     void *conv=CLS("System","Convert"),*ba=CLS("Sfs2X.Util","ByteArray"),*sfs=CLS("Sfs2X.Entities.Data","SFSObject");
     void *scene=CLS("UnityEngine.SceneManagement","Scene");
 #undef CLS
-    if(!smCls||!scene||!home||!obj||!ui||!ba||!conv||!sfs)return NO;
+    if(!smCls||!scene||!home||!obj||!ui||!ba||!conv||!sfs){note(@"Profile classes unavailable");return NO;}
 #define METHOD(c,m,t) findSingleParamMethod(c,m,t,-1,class_get_methods,method_get_name,method_get_param_count,method_get_param,method_get_return_type,type_get_type)
     void *find=METHOD(obj,"FindObjectsOfType",0x12),*decode=METHOD(conv,"FromBase64String",0x0e);
-    void *ctor=METHOD(ba,".ctor",0x1d),*load=METHOD(smCls,"LoadScene",0x08);
+    void *ctor=METHOD(ba,".ctor",0x1d),*load=METHOD(smCls,"LoadScene",0x0e);
 #undef METHOD
     void *binary=class_get_method_from_name(sfs,"NewFromBinaryData",1);
     void *parse=class_get_method_from_name(ui,"ParseData",1);
     void *active=class_get_method_from_name(smCls,"GetActiveScene",0);
-    void *index=class_get_method_from_name(scene,"get_buildIndex",0);
-    if(!find||!decode||!ctor||!binary||!parse||!active||!index)return NO;
+    void *getName=class_get_method_from_name(scene,"get_name",0);
+    if(!find||!decode||!ctor||!binary||!parse||!active||!getName){note(@"Home API missing");return NO;}
     void *parseArg=class_from_type(method_get_param(parse,0));
     if(!parseArg|| (parseArg!=sfs && strcmp(class_get_name(parseArg),"ISFSObject")) ||
-       class_from_type(method_get_param(binary,0))!=ba || class_from_type(method_get_param(ctor,0))!=class_from_type(method_get_return_type(decode)))return NO;
+       class_from_type(method_get_param(binary,0))!=ba || class_from_type(method_get_param(ctor,0))!=class_from_type(method_get_return_type(decode))){note(@"Profile type mismatch");return NO;}
     void *async=NULL,*it=NULL,*m;
     while((m=class_get_methods(smCls,&it))){
         if(strcmp(method_get_name(m),"LoadSceneAsync")||method_get_param_count(m)!=2||
-           type_get_type(method_get_param(m,0))!=0x08)continue;
+           type_get_type(method_get_param(m,0))!=0x0e)continue;
         void *mode=class_from_type(method_get_param(m,1));
         if(mode&&!strcmp(class_get_name(mode),"LoadSceneMode")){async=m;break;}
     }
-    if(!async&&!load)return NO;
+    if(!async&&!load){note(@"Scene loader missing");return NO;}
     void *err=NULL,*findArgs[]={type_get_object(class_get_type(home))};
     if(!findArgs[0])return NO;
     void *homes=runtime_invoke(find,NULL,findArgs,&err);
     if(err||!homes||!array_length(homes)){note(@"Profile needs Home");return NO;}
     void *box=runtime_invoke(active,NULL,NULL,&err);
     if(err||!box||object_get_class(box)!=scene)return NO;
-    void *value=runtime_invoke(index,object_unbox(box),NULL,&err);
-    if(err||!value||type_get_type(method_get_return_type(index))!=0x08)return NO;
-    int32_t idScene=*(int32_t *)object_unbox(value),mode=0;
-    if(idScene<0)return NO;
+    // Unity iOS includes LoadScene(string), not the overload with a build index.
+    void *sceneName=runtime_invoke(getName,object_unbox(box),NULL,&err);
+    if(err||!sceneName||type_get_type(method_get_return_type(getName))!=0x0e){
+        note(@"Home scene unavailable");return NO;
+    }
+    int32_t mode=0;
     void *(^unpack)(NSString *)=^void *(NSString *text){
         void *ex=NULL,*args[]={string_new(text.UTF8String)};
         if(!args[0])return NULL;
@@ -648,7 +650,7 @@ static BOOL loadProfile(NSBundle *framework,NSString *wire,NSString *previousWir
     runtime_invoke(parse,NULL,args,&err);
     if(!err && !reload)return YES;
     if(!err){
-        void *params[]={&idScene,&mode};
+        void *params[]={sceneName,&mode};
         void *operation=runtime_invoke(async?:load,NULL,params,&err);
         if(!err && (!async||operation))return YES;
     }

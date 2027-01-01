@@ -182,6 +182,8 @@ module.exports={repair,displayId};
  for n in (1119,1196,1234):
   a[n]="    require('./handlers/skin151.cjs').repair(this.data);\n"+a[n]
  sub(2371,'skinId > 0 ? skinId : Number(av.a_id)',"require('./skin151.cjs').displayId(av,skinId,data.avatars)")
+ from skills374 import amend
+ a=amend(a)
  panel=['']+read('Panel.html')
  panel[83]='    <div class="sub">Dữ liệu trên iPhone · Chuyển hồ sơ ở màn hình chính.</div></div>'
  panel[101]='      <div class="sub">Tạo hồ sơ riêng từ cấp 1 hoặc sao chép hồ sơ hiện tại. Hãy về sảnh trước khi chuyển.</div>'
@@ -189,6 +191,14 @@ module.exports={repair,displayId};
  for n in [759,766]:
   panel[n]=panel[n].replace('! Hãy mở lại game để tải.','.')
   panel[n+1]="  if(j.ok) el151('pfMsg').textContent='Đang tải hồ sơ…';"
+ panel[111]=panel[111].replace('</button>', '</button><button onclick="createProfile(true)">Chỉ tạo</button>')
+ panel[753]='async function createProfile(only=false) {'
+ panel[758]="""  const j = await postApi(only?'/api/profiles/new':'/api/profiles/create', { id, p_name, mode });
+  if(j.ok && j.createdOnly){
+    el151('pfMsg').textContent='Đã tạo hồ sơ '+j.id+'. Hồ sơ hiện tại vẫn đang dùng.';
+    await loadAll();await loadProfiles();return;
+  }"""
+ panel[101]='    <div class="sub">Tạo và chuyển ngay khi ở sảnh. Chọn Chỉ tạo để lưu hồ sơ mới và chuyển sau.</div>'
  for name,lines in [('Panel.html',panel),('LocalEngine.js',a)]:
   P(name).write_bytes(('\n'.join(lines[1:])+'\n').encode())
 if __name__=='__main__':patch(sys.argv[1])

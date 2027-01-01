@@ -25,7 +25,8 @@ jobs:
           python3 -B release370/patch.py v18.ipa
           node --check LocalEngine.js
           node release370/test.cjs
-          python3 -B release370/package.py v18.ipa build/LocalUnityHost POKIHIHI-v19.3.ipa
+          node release370/stars.cjs
+          python3 -B release370/package.py v18.ipa build/LocalUnityHost POKIHIHI-v19.4.ipa
       - name: Publish verified test release
         if: github.repository == 'thuanthuan221202-ui/pkw' && github.ref == 'refs/heads/build/pokihihi-v19'
         env:
@@ -33,9 +34,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=pokihihi-v19.3
-          ipa=POKIHIHI-v19.3.ipa
+          tag=pokihihi-v19.4
+          ipa=POKIHIHI-v19.4.ipa
           hash=$(shasum -a 256 "$ipa" | cut -d ' ' -f1)
-          gh release create "$tag" "$ipa" --prerelease --target "$GITHUB_SHA" --title 'POKIHIHI v19.3 (373)' --notes "iOS 16.1 ARM64. Sửa mã hiển thị skin trên hồ sơ mới và khôi phục mã cũ khi mở hồ sơ. Giữ Shop Thần Bí của v19.2 và Đấu Trường của v19.1. Chưa kiểm tra trên iPhone thật. SHA-256 $hash"
-          digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[]|select(.name=="POKIHIHI-v19.3.ipa")|.digest')
+          gh release create "$tag" "$ipa" --prerelease --target "$GITHUB_SHA" --title 'POKIHIHI v19.4 (374)' --notes "iOS 16.1 ARM64. Cập nhật kỹ năng, mô tả, cộng HP theo tầng và chuyển lượt Đấu Trường. Sửa tải hồ sơ và đồng bộ pet trong Admin. Chưa kiểm tra trên iPhone thật. SHA-256 $hash"
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[]|select(.name=="POKIHIHI-v19.4.ipa")|.digest')
           test "$digest" = "sha256:$hash"

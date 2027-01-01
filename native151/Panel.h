@@ -77,7 +77,8 @@ static int chooseSweeps(int maximum) {
         reply(nil,@"Trang không hợp lệ");return;
     }
     NSDictionary *request=msg.body;
-    BOOL change = [request[@"url"] isEqual:@"/api/profiles/create"] || [request[@"url"] isEqual:@"/api/profiles/switch"];
+    BOOL change = [request[@"method"] isEqual:@"POST"] &&
+        [@[@"/api/profiles/create", @"/api/profiles/switch", @"/api/pet", @"/api/unlock-all-pets"] containsObject:request[@"url"]];
     if(inTransition){ reply(nil,@"Đang chuyển hồ sơ"); return; }
     if(change)inTransition=YES;
     // Serialize transition, ParseData, scene request and commit with socket processing.
