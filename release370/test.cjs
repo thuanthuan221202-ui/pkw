@@ -90,14 +90,46 @@ assert(!loot.eligible(s.data,outfit.gift)&&!loot.eligible(s.data,petCard.gift));
 s.data.pets=[];
 const shop=()=>handleHomeCommand(s,'GetInfoMysticShop',{}).packs.filter(x=>x.gift.t==='pet');
 let packs=shop();assert(packs.length);
+assert.equal(packs.length,63);
+const ids=rows=>rows.map(p=>p._id).join(',');
+const allShop=()=>handleHomeCommand(s,'GetInfoMysticShop',{}).packs;
+const initial=allShop();
+const topup=handleHomeCommand(s,'GetInfoTopUpGift',{}).data.totals;
+let fromTopup=0;
+for(const [key,gifts] of Object.entries(topup)){
+ if(!Array.isArray(gifts))continue;
+ const pet=gifts.find(g=>g.t==='pet'&&packs.some(p=>p.gift.pid===g.pid));
+ if(!pet)continue;
+ assert.equal(handleHomeCommand(s,'ReceivedGiftTopUpGift',{type:'total',key,value:key}).code,1);
+ const owned=s.data.pets.find(p=>+p.pid===+pet.pid);
+ const pack=shop().find(p=>p.gift.pid===pet.pid);
+ assert(owned && pack && owned.lv>=pack.gift.lv);
+ fromTopup++;
+}
+assert(fromTopup>=5);
+for(const lv of [1,12,13]){
+ s.data.pets=[];
+ for(const pack of packs)grantGift(s.data,{...pack.gift,lv});
+ const current=allShop();
+ assert.equal(ids(current),ids(initial));
+ for(const [i,p] of current.entries()){
+   const expected=JSON.parse(JSON.stringify(initial[i]));
+   if(expected.gift.t==='pet')expected.gift.lv=Math.min(lv,expected.gift.lv||12);
+   assert.equal(JSON.stringify(p),JSON.stringify(expected));
+ }
+}
+s.data.pets=[];
+assert.equal(JSON.stringify(allShop()),JSON.stringify(initial));
 for(const pack of packs)grantGift(s.data,{...pack.gift,lv:1});
-assert.equal(shop().length,0);
+assert.equal(ids(shop()),ids(packs));
 for(const pack of packs){
  const before=JSON.stringify(s.data);
- assert.equal(handleHomeCommand(s,'ChangeItemMyscticShop',{_id:pack._id}).code,0);
+ const denied=handleHomeCommand(s,'ChangeItemMyscticShop',{_id:pack._id});
+ assert.equal(denied.code,0);
+ assert.equal(denied.msg,'Đã sở hữu pet');
  assert.equal(JSON.stringify(s.data),before);
 }
-console.log('Mystic shop duplicate protection OK',packs.length);
+console.log('Mystic shop: original order and costs, owned label threshold, duplicate protection OK',packs.length,'top-up cases',fromTopup);
 s.data.node=5;s.data.event.dust_g=0;s.data.quick_clear={count:800};
 let r=sweepCampaign(s,{node:1},time,200);assert.equal(r.code,1,r.msg);
 let dust=s.data.event.dust_g;assert(dust>=100000&&dust<=400000);

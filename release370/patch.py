@@ -39,7 +39,9 @@ def patch(fn):
  a[1901]="  if(pack.gift.t==='pet'&&!loot.eligible(data,pack.gift))return {...fail,msg:'Đã sở hữu pet'};\n"+a[1901]
  a[2020]='      if(pid)gift.pid=pid; gift.star=star;'
  sub(2022,'Number(p.pid)','Number(p.pid ?? p.id)')
- put(2483,2493,"      res.packs=(res.packs||[]).filter(p=>p?.gift?.t!=='pet'||loot.eligible(data,p.gift));")
+ # Keep v18's native "Đã sở hữu" level check in the display copy.
+ # Exchanges still resolve the original recipe and block duplicates before spending.
+ sub(2486,'Number(pt.pid) === Number(pack.gift.pid)','Number(pt.pid ?? pt.id) === Number(pack.gift.pid || pack.gift.id)')
  a[9315]='''const owns=(data,id)=>data.pets?.some(p=>Number(p.pid ?? p.id)===Number(id));
 function awardDust(data,gifts,count=1){
   let q=0;
