@@ -1,0 +1,91 @@
+  <div id="tab-opponent" class="panel">
+    <div class="card">
+      <h3>Đối thủ Đấu Trường</h3>
+      <div id="oppCurrent" class="statbox" aria-live="polite">Đang tải đối thủ…</div>
+      <div class="row" style="margin:0 0 12px">
+        <input id="oppQuery" type="search" style="flex:1;min-width:145px" aria-label="Tìm pet" placeholder="Tìm tên hoặc ID, ví dụ Lucky, 2301" oninput="filterOpponents()">
+        <label style="margin:0"><input type="checkbox" id="oppSkill" checked style="width:auto" onchange="filterOpponents()"> Chỉ pet có kỹ năng</label>
+      </div>
+      <div class="grid">
+        <div><label for="oppPet" id="oppCount">Pet đối thủ</label><select id="oppPet" onchange="updateOpponent()"></select></div>
+        <div><label for="oppStar">Số sao</label><select id="oppStar"></select></div>
+        <div><label for="oppDp">Đột phá</label><select id="oppDp"></select></div>
+      </div>
+      <div class="row">
+        <label><input style="width:auto" id="oppFusion" type="checkbox"> Cho AI hợp thể khi đủ điều kiện</label>
+      </div>
+      <div class="row">
+        <button id="oppSet" class="ok" onclick="saveOpponent(false)" disabled>Cố định đối thủ</button>
+        <button id="oppReset" onclick="saveOpponent(true)" disabled>Ghép ngẫu nhiên</button>
+      </div>
+      <div class="msg" role="status" id="oppMsg"></div>
+      <div class="sub">Lưu riêng cho hồ sơ này đến khi bạn đổi lại. Cấp AI theo pet của bạn. Trận vẫn tính điểm xếp hạng, lượt và quà như bình thường.</div>
+    </div>
+  </div>
+<!-- script -->
+let oppBusy=false;
+function oppPetById(id){return petCatalog.find(p=>p.id===Number(id))}
+function oppOption(id,text){return new Option(text,String(id))}
+function oppKey(t){return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/đ/g,'d').replace(/glx\s*lucky/g,'gl lucky').replace(/\s+/g,'')}
+function renderOpponent(){
+  const pick=saveData.arenaOpponent375;
+  const pet=pick && oppPetById(pick.pid);
+  el151('oppCurrent').textContent=pet
+    ? 'Đã cố định • '+pet.name+' #'+pet.id+' · '+pick.star+'★ · '+(!pet.canDp?'Không hỗ trợ đột phá':pick.d_p?'Đã đột phá':'Chưa đột phá')+' · '+(pick.fusion?'Cho hợp thể':'Không hợp thể')
+    : 'Đang ghép ngẫu nhiên theo luật Đấu Trường';
+  el151('oppQuery').value='';
+  el151('oppSkill').checked=pet?pet.skill:true;
+  el151('oppFusion').checked=!!pick?.fusion;
+  el151('oppReset').disabled=oppBusy||!pet;
+  el151('oppMsg').textContent='';
+  filterOpponents(pick?.pid||2301);
+}
+function filterOpponents(preferred){
+  const select=el151('oppPet');
+  const prev=Number(select.value);
+  const query=oppKey(el151('oppQuery').value);
+  const rows=petCatalog.filter(p=>(!el151('oppSkill').checked||p.skill) &&
+    (oppKey(p.name).includes(query)||String(p.id).includes(query)))
+    .sort((a,b)=>a.name.localeCompare(b.name,'vi')||a.id-b.id);
+  const next=rows.find(x=>String(x.id)===query)||rows.find(x=>x.id===(preferred||prev))||rows[0];
+  el151('oppCount').textContent='Pet đối thủ ('+rows.length+')';
+  select.replaceChildren(...rows.map(x=>oppOption(x.id,x.name+' · #'+x.id)));
+  if(!next)select.add(oppOption('','Không tìm thấy pet'));
+  select.disabled=!next;
+  select.value=next?String(next.id):'';
+  if(preferred || !next || next.id!==prev)updateOpponent();
+}
+function updateOpponent(){
+  const p=oppPetById(el151('oppPet').value);
+  const pick=saveData.arenaOpponent375;
+  const star=el151('oppStar'),dp=el151('oppDp');
+  star.replaceChildren(...Array.from({length:(p?.maxStar||0)+1},(_,v)=>oppOption(v,v+' ★')));
+  star.disabled=!p?.maxStar;
+  dp.replaceChildren(oppOption(0,p?.canDp?'Chưa đột phá':'Không hỗ trợ'));
+  if(p?.canDp)dp.add(oppOption(1,'Đã đột phá'));
+  dp.disabled=!p?.canDp;
+  const same=p&&pick?.pid===p.id;
+  star.value=String(same?pick.star:0);
+  dp.value=String(same?pick.d_p:0);
+  el151('oppSet').disabled=oppBusy||!p;
+}
+async function saveOpponent(random){
+  if(oppBusy)return;
+  const msg=el151('oppMsg');
+  const pid=Number(el151('oppPet').value);
+  if(!random&&!oppPetById(pid))return;
+  const body=random?{random:true}:{pid,star:Number(el151('oppStar').value),d_p:Number(el151('oppDp').value),fusion:el151('oppFusion').checked};
+  oppBusy=true;
+  el151('oppSet').disabled=el151('oppReset').disabled=true;
+  msg.textContent='Đang lưu…';
+  try{
+    const result=await postApi('/api/arena-opponent',body);
+    if(!result.ok){msg.textContent=result.error;return}
+    await loadAll();
+    msg.textContent=revision151?(random?'Đã bật lại ghép ngẫu nhiên.':'Đã lưu cho các trận Đấu Trường tiếp theo.'):'Hãy tải lại dữ liệu để kiểm tra lựa chọn.';
+  }finally{
+    oppBusy=false;
+    el151('oppSet').disabled=!oppPetById(el151('oppPet').value);
+    el151('oppReset').disabled=!saveData.arenaOpponent375;
+  }
+}

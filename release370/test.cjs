@@ -2,7 +2,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert').strict;
 let code=fs.readFileSync('LocalEngine.js','utf8')
 .replace("module.exports = { handleHomeCommand, sweepCampaign","module.exports = { grantGift, handleHomeCommand, sweepCampaign")
 .replace('const allFlipCards=buildFullFlipCatalog();','const allFlipCards=buildFullFlipCatalog();global.catalog=allFlipCards;')
-.replace('const pid = pool[Math.floor(Math.random() * pool.length)];','const pid = global.aiPick || pool[0];')
+.replace('const pid = chosen ? chosen.pid : pool[Math.floor(Math.random() * pool.length)];','const pid = global.aiPick || pool[0];')
 .replace('global.pkCall=function','global.api={init:()=>{phase=2;postLogin=2;},load,session, vaultSnapshot, get s(){return store},get b(){return battleManager}};global.pkCall=function');
 let ctx={},a;let seed=826227;
 function start(state=''){

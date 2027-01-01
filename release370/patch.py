@@ -199,7 +199,9 @@ module.exports={repair,displayId};
     await loadAll();await loadProfiles();return;
   }"""
  panel[101]='    <div class="sub">Tạo và chuyển ngay khi ở sảnh. Chọn Chỉ tạo để lưu hồ sơ mới và chuyển sau.</div>'
- for name,lines in [('Panel.html',panel),('LocalEngine.js',a)]:
-  P(name).write_bytes(('\n'.join(lines[1:])+'\n').encode())
+ from arena375 import extend
+ js,html=extend(a,panel)
+ P('Panel.html').write_bytes(html.encode('utf8'))
+ P('LocalEngine.js').write_bytes(js.encode('utf8'))
 if __name__=='__main__':patch(sys.argv[1])
 
