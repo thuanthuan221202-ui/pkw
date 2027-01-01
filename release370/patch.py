@@ -51,7 +51,7 @@ function awardDust(data,gifts,count=1){
 }'''
  sub(9318,'!owns(data,g.pid)','Number(g.pid || g.id)>0&&!owns(data,g.pid || g.id)')
  sub(9319,'avatars[g.a_id]?.kd','Number(avatars[g.a_id ?? g.skin_id]?.kd)')
- a[9320]='    const used=(data.avatars||[]).filter(a=>Number(a.skin_id??a.a_id)===Number(g.skin_id??g.a_id)).length;'
+ a[9320]='    const used=(data.avatars||[]).filter(a=>Number(a.a_id??a.skin_id)===Number(g.a_id??g.skin_id)).length;'
  sub(9321,'(g.q||1)','Number(g.q||1)')
  sub(9429,'{campaignStone','{awardDust,campaignStone')
  a[2108]='    loot.awardDust(data,gifts,count);'

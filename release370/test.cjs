@@ -53,6 +53,10 @@ assert(ev('GetInfoNoel2026').endTime>time);assert(ev('GetInfoFlipCard').end>time
 const cards=ctx.catalog;
 console.log('Offer, Noel and Flip active after expiry. Catalog',cards.length,[...new Set(cards.map(c=>c.gift.t))]);
 s.data.gold=2000000;s.data.flipcard_ticket=2000;
+// On previously acquired skins, skin_id can be the underlying outfit, not the reward.
+const worn={avatars:Array.from({length:10},()=>({a_id:227,skin_id:131}))};
+assert.equal(loot.eligible(worn,{t:'ava',a_id:227,q:1}),false);
+worn.avatars.pop();assert.equal(loot.eligible(worn,{t:'ava',a_id:227,q:1}),true);
 let blocked=new Set();
 for(const c of cards){
  let g=c.gift;
@@ -70,6 +74,19 @@ for(let i=0;i<32;i++){
  for(const g of res.gifts)assert(loot.eligible(s.data,g));
 }
 assert(visible);console.log('Flip 320 prizes OK, blocked cards visible',visible);
+const petCard=cards.find(x=>x.gift.t==='pet');
+const outfit=cards.find(x=>x.gift.t==='ava'&&x.gift.a_id===227);
+const normal=cards.find(x=>x.gift.t==='gold');
+assert(outfit&&petCard&&normal);
+s.data.avatars=worn.avatars;s.data.pets=[];
+s.data._current_flipcard_gifts=[petCard,outfit,...cards.filter(x=>x.gift.t!=='ava' && x.gift.t!=='pet').slice(0,7)];
+const oldRand=ctx.rand;ctx.rand=()=>0;
+const ten=ev('OpenCard',{t:'ten'});
+ctx.rand=oldRand;
+assert.equal(ten.gifts.filter(x=>x.t==='pet').length,1);
+assert.equal(ten.gifts.filter(x=>x.t==='ava').length,1);
+assert.equal(s.data.avatars.length,10);
+assert(!loot.eligible(s.data,outfit.gift)&&!loot.eligible(s.data,petCard.gift));
 s.data.pets=[];
 const shop=()=>handleHomeCommand(s,'GetInfoMysticShop',{}).packs.filter(x=>x.gift.t==='pet');
 let packs=shop();assert(packs.length);
@@ -85,6 +102,10 @@ s.data.node=5;s.data.event.dust_g=0;s.data.quick_clear={count:800};
 let r=sweepCampaign(s,{node:1},time,200);assert.equal(r.code,1,r.msg);
 let dust=s.data.event.dust_g;assert(dust>=100000&&dust<=400000);
 assert.equal(r.gifts.find(g=>g.ele==='dust_g').q,dust);
+const convert=handleHomeCommand(s,'GetInfoMysticShop',{}).packs.find(x=>x.active && x.require.some(i=>i.ele==='dust_g' && i.q===5000) && x.require.some(i=>i.t==='card'&&i.c_id===4));
+assert(convert);s.data.cards=[{c_id:4,q:10}];
+assert.equal(handleHomeCommand(s,'ChangeItemMyscticShop',{_id:convert._id}).code,1);
+dust-=5000;assert.equal(s.data.event.dust_g,dust);
 for(const mode of ['campaign','tower','fairy','avc','worldboss','arena']){
  const room=b.createBattleRoom(a.session,mode,{node:1,land:1,pid:2});
  const gs=b.buildWinRewards(room);b.buildWinRewards(room);
