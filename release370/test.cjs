@@ -28,6 +28,52 @@ function change(cmd,id,commit){
  if(commit)assert.equal(a.vaultSnapshot(),res.transition.candidate);
  return commit?res.transition.candidate:'';
 }
+function exerciseSkins(){
+ start();
+ const original=JSON.stringify(a.s.data.equip);
+ const state=change('create','skincheck',true);
+ start(state);
+ const db=JSON.parse(a.s.configs.avatars).avatars;
+ const skins=Object.values(db).filter(x=>Number(x.kd)===9);
+ assert.equal(skins.length,72);
+ const home=a.load('./handlers/home_handlers'),events=a.load('./handlers/events151.cjs');
+ const run=(cmd,p)=>home.handleHomeCommand(a.s,cmd,p);
+ const admin=panel('items/avatar',{mode:'add',a_id:227,q:1});
+ assert(admin.admin.value.ok);assert.equal(a.s.data.avatars.at(-1).skin_id,227);
+ for(const m of skins){
+   const g={t:'ava',a_id:m._id,q:1};
+   events.give(a.s.data,g,home.grantGift);
+   assert.equal(g.skin_id,Number(m._id));
+   assert.equal(a.s.data.avatars.at(-1).skin_id,g.skin_id);
+ }
+ const item=a.s.data.avatars[0],_id=item._id;
+ assert.equal(run('EquipAvatar',{_id}).equip.skin.skin_id,227);
+ assert.equal(run('ChangeSkinAvatar',{_id,a_id:131}).skin_id,227);
+ assert.equal(run('ChangeSkinAvatar',{_id,a_id:254}).skin_id,254);
+ const items=a.s.data.avatars;
+ const ids=items.map(x=>x._id).join(',');
+ for(const x of items)x.skin_id=db[x.a_id].a_id;
+ a.s.data.equip.skin.skin_id=131;
+ delete a.s.data.equip.show_skin;
+ items[1].skin_id=254;
+ items.push({_id:'ordinary',a_id:197,skin_id:174});
+ a.s.save();
+ change('switch','default',true);
+ assert.equal(JSON.stringify(a.s.data.equip),original);
+ const fixed=change('switch','skincheck',true);
+ function check(){
+   const {avatars,equip}=a.s.getLoginPayload('Offline');
+   assert.equal(avatars.slice(0,-1).map(x=>x._id).join(','),ids);
+   assert.equal(avatars.at(-1).skin_id,174);
+   avatars.slice(0,-1).forEach((item,i)=>assert.equal(item.skin_id,i===1?254:item.a_id));
+   assert.equal(equip.skin.skin_id,227);assert.equal(equip.show_skin,true);
+ }
+ check();start(fixed);check();
+ a.s.data.equip.show_skin=false;
+ assert.equal(a.s.getLoginPayload('Offline').equip.show_skin,false);
+ console.log('Skin migration, equips, Admin, 72 event skins, profile switch, restart OK');
+}
+exerciseSkins();
 start();
 const previous=a.s.data.p_name;
 change('create','cancelled',false);assert.equal(a.s.data.p_name,previous);

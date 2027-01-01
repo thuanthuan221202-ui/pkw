@@ -146,6 +146,42 @@ function profileWire(source=store){
  put(10092,10093,'''    if(msg.op==='finishProfile')return finishProfile(msg.commit===true);
     if(msg.op==='panel')return accessPanel(msg.request);
     const before=store?vaultSnapshot():'';''')
+ # Unity resolves skin_id as an inventory catalog entry, then reads its art index.
+ sub(472,'isSkin ? integer(meta.a_id,1) : aid','aid')
+ sub(9024,'a.skin_id=meta.a_id;', 'g.skin_id=a.skin_id=Number(g.a_id);')
+ a[8903]='''definitions["/src/handlers/skin151.cjs"]=function(require,module,exports,__dirname){
+const catalog=require('../../data/configs/avatar_configs.json').avatars;
+const isSkin=id=>Number(catalog[id]?.kd)===9;
+const byArt=new Map(Object.keys(catalog).filter(isSkin).map(id=>[Number(catalog[id].a_id),Number(id)]));
+function displayId(item,requested,items){
+  const base=Number(item.a_id),id=Number(requested);
+  if(!(id>0))return base;
+  if(!isSkin(base)||isSkin(id))return id;
+  const mapped=byArt.get(id);
+  return mapped && (mapped===base||items.some(i=>Number(i?.a_id)===mapped)) ? mapped : base;
+}
+function repair(data){
+  const items=Array.isArray(data.avatars)?data.avatars:[];
+  const eq=data.equip||(data.equip={});
+  for(const item of items){
+    if(item && isSkin(item.a_id))item.skin_id=displayId(item,item.skin_id,items);
+  }
+  const worn=eq.skin;
+  if(worn && typeof worn==='object'){
+    const owned=worn._id && items.find(i=>i && String(i._id)===String(worn._id) && isSkin(i.a_id));
+    if(owned){
+      worn.a_id=Number(owned.a_id);
+      worn.skin_id=owned.skin_id;
+    }else if(isSkin(worn.a_id))worn.skin_id=displayId(worn,worn.skin_id,items);
+    if(isSkin(worn.a_id)&&eq.show_skin==null)eq.show_skin=true;
+  }
+}
+module.exports={repair,displayId};
+};
+'''+a[8903]
+ for n in (1119,1196,1234):
+  a[n]="    require('./handlers/skin151.cjs').repair(this.data);\n"+a[n]
+ sub(2371,'skinId > 0 ? skinId : Number(av.a_id)',"require('./skin151.cjs').displayId(av,skinId,data.avatars)")
  panel=['']+read('Panel.html')
  panel[83]='    <div class="sub">Dữ liệu trên iPhone · Chuyển hồ sơ ở màn hình chính.</div></div>'
  panel[101]='      <div class="sub">Tạo hồ sơ riêng từ cấp 1 hoặc sao chép hồ sơ hiện tại. Hãy về sảnh trước khi chuyển.</div>'

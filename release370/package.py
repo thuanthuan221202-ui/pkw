@@ -1,5 +1,5 @@
 from patch import check,root,P
-import zipfile,plistlib,sys
+import zipfile,plistlib,sys,json,re
 from copy import copy
 def unchanged(src,dst,member,end):
     assert member.flag_bits==0 and not member.extra and not member.comment
@@ -21,14 +21,19 @@ def build(source,host,dest):
     if not __debug__:raise RuntimeError()
     exe=P(host).read_bytes()
     assert exe[:4]==b'\xcf\xfa\xed\xfe' and exe[4:8]==b'\x0c\x00\x00\x01'
-    assert b'Local session v19.2' in exe
+    assert b'Local session v19.3' in exe
     with zipfile.ZipFile(source) as src:
+        catalog=json.loads(plistlib.loads(src.read(root+'Boot151.plist'))['avatar'])['avatars']
+        arts=set(map(int,re.findall(rb'Ava_m_skin_(\d{3})',src.read(root+'Data/Raw/aa/catalog.bin'))))
+        skins={int(k):int(v['a_id']) for k,v in catalog.items() if int(v['kd'])==9}
+        assert len(skins)==len(set(skins.values()))==72 and set(skins.values())<=arts
+        print('All 72 avatar skins have matching original Unity catalog entries')
         members=src.infolist()
         assert len(members)==len(set(src.namelist()))==82
         info=plistlib.loads(src.read(root+'Info.plist'))
         assert info['CFBundleVersion']=='369' and info['CFBundleIdentifier']=='local.pukiwo.offline151'
         assert info['CFBundleExecutable']=='PukiwoPS'
-        info.update(CFBundleVersion='372',CFBundleShortVersionString='1.19.2')
+        info.update(CFBundleVersion='373',CFBundleShortVersionString='1.19.3')
         updates={root+'PukiwoPS':exe,root+'LocalEngine.js':P('LocalEngine.js').read_bytes(),
                  root+'Panel.html':P('Panel.html').read_bytes(),root+'Info.plist':plistlib.dumps(info,fmt=plistlib.FMT_BINARY)}
         with zipfile.ZipFile(dest,'x') as dst:
@@ -45,6 +50,6 @@ def build(source,host,dest):
                 assert other.external_attr==item.external_attr
                 if item.filename in updates:assert out.read(item.filename)==updates[item.filename]
                 else:assert (other.CRC,other.file_size)==(item.CRC,item.file_size)
-    print('PASS 82 archive entries, 78 unchanged, v19.2 build 372',P(dest).stat().st_size,check(dest))
+    print('PASS 82 archive entries, 78 unchanged, v19.3 build 373',P(dest).stat().st_size,check(dest))
 if __name__=='__main__':build(*sys.argv[1:])
 
